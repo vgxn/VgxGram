@@ -528,6 +528,7 @@ void AyuSettings::validate() {
 	validateEnum(_showAddFilterInContextMenu, defaults._showAddFilterInContextMenu);
 
 	validateEnum(_translationProvider, defaults._translationProvider, 3);
+	validateEnum(_fakeStatusType, defaults._fakeStatusType, 3);
 	if ((_translationProvider.current() == TranslationProvider::Native)
 		&& !Platform::IsTranslateProviderAvailable()) {
 		_translationProvider = defaults._translationProvider.current();
@@ -1106,6 +1107,24 @@ void AyuSettings::setVgxUpdateFeedUrl(const QString &val) {
 	save();
 }
 
+void AyuSettings::setDisableTypingStatus(bool val) {
+	if (_disableTypingStatus.current() == val) return;
+	_disableTypingStatus = val;
+	save();
+}
+
+void AyuSettings::setFakeStatusType(FakeStatusType val) {
+	if (_fakeStatusType.current() == val) return;
+	_fakeStatusType = val;
+	save();
+}
+
+void AyuSettings::setFakeStatusLoop(bool val) {
+	if (_fakeStatusLoop.current() == val) return;
+	_fakeStatusLoop = val;
+	save();
+}
+
 void to_json(nlohmann::json &j, const AyuSettings &s) {
 	auto ghostAccounts = nlohmann::json::object();
 	for (const auto &[key, value] : s._ghostAccounts) {
@@ -1205,6 +1224,9 @@ void to_json(nlohmann::json &j, const AyuSettings &s) {
 		{"ghostOnStartup", s._ghostOnStartup.current()},
 		{"vgxAutoUpdate", s._vgxAutoUpdate.current()},
 		{"vgxUpdateFeedUrl", s._vgxUpdateFeedUrl.current()},
+		{"disableTypingStatus", s._disableTypingStatus.current()},
+		{"fakeStatusType", s._fakeStatusType.current()},
+		{"fakeStatusLoop", s._fakeStatusLoop.current()},
 		{"messageShotSettings", s._messageShotSettings}
 	};
 }
@@ -1312,6 +1334,9 @@ void from_json(const nlohmann::json &j, AyuSettings &s) {
 	s._ghostOnStartup = j.value("ghostOnStartup", defaults._ghostOnStartup.current());
 	s._vgxAutoUpdate = j.value("vgxAutoUpdate", defaults._vgxAutoUpdate.current());
 	s._vgxUpdateFeedUrl = j.value("vgxUpdateFeedUrl", defaults._vgxUpdateFeedUrl.current());
+	s._disableTypingStatus = j.value("disableTypingStatus", defaults._disableTypingStatus.current());
+	s._fakeStatusType = j.value("fakeStatusType", defaults._fakeStatusType.current());
+	s._fakeStatusLoop = j.value("fakeStatusLoop", defaults._fakeStatusLoop.current());
 
 	if (j.contains("messageShotSettings") && j["messageShotSettings"].is_object()) {
 		j["messageShotSettings"].get_to(s._messageShotSettings);

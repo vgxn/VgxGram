@@ -52,6 +52,14 @@ enum class SendWithoutSoundOption {
 	Always = 2,
 };
 
+// VgxGram: fake action status shown to the peer instead of plain typing.
+enum class FakeStatusType {
+	Off = 0,
+	RecordVoice = 1,
+	ChooseSticker = 2,
+	RecordVideo = 3,
+};
+
 NLOHMANN_JSON_SERIALIZE_ENUM(PeerIdDisplay, {
 	{PeerIdDisplay::Hidden, 0},
 	{PeerIdDisplay::TelegramApi, 1},
@@ -81,6 +89,13 @@ NLOHMANN_JSON_SERIALIZE_ENUM(SendWithoutSoundOption, {
 	{SendWithoutSoundOption::Never, 0},
 	{SendWithoutSoundOption::InGhostMode, 1},
 	{SendWithoutSoundOption::Always, 2},
+})
+
+NLOHMANN_JSON_SERIALIZE_ENUM(FakeStatusType, {
+	{FakeStatusType::Off, "off"},
+	{FakeStatusType::RecordVoice, "record_voice"},
+	{FakeStatusType::ChooseSticker, "choose_sticker"},
+	{FakeStatusType::RecordVideo, "record_video"},
 })
 
 class GhostModeAccountSettings {
@@ -357,6 +372,9 @@ public:
 	[[nodiscard]] bool ghostOnStartup() const { return _ghostOnStartup.current(); }
 	[[nodiscard]] bool vgxAutoUpdate() const { return _vgxAutoUpdate.current(); }
 	[[nodiscard]] QString vgxUpdateFeedUrl() const { return _vgxUpdateFeedUrl.current(); }
+	[[nodiscard]] bool disableTypingStatus() const { return _disableTypingStatus.current(); }
+	[[nodiscard]] FakeStatusType fakeStatusType() const { return _fakeStatusType.current(); }
+	[[nodiscard]] bool fakeStatusLoop() const { return _fakeStatusLoop.current(); }
 
 	void setSaveDeletedMessages(bool val);
 	void setSaveMessagesHistory(bool val);
@@ -447,6 +465,9 @@ public:
 	void setGhostOnStartup(bool val);
 	void setVgxAutoUpdate(bool val);
 	void setVgxUpdateFeedUrl(const QString &val);
+	void setDisableTypingStatus(bool val);
+	void setFakeStatusType(FakeStatusType val);
+	void setFakeStatusLoop(bool val);
 
 	[[nodiscard]] rpl::producer<bool> useGlobalGhostModeValue() const { return _useGlobalGhostMode.value(); }
 	[[nodiscard]] rpl::producer<bool> useGlobalGhostModeChanges() const { return _useGlobalGhostMode.changes(); }
@@ -625,6 +646,9 @@ public:
 	[[nodiscard]] rpl::producer<bool> ghostOnStartupValue() const { return _ghostOnStartup.value(); }
 	[[nodiscard]] rpl::producer<bool> ghostOnStartupChanges() const { return _ghostOnStartup.changes(); }
 	[[nodiscard]] rpl::producer<bool> vgxAutoUpdateValue() const { return _vgxAutoUpdate.value(); }
+	[[nodiscard]] rpl::producer<bool> disableTypingStatusValue() const { return _disableTypingStatus.value(); }
+	[[nodiscard]] rpl::producer<FakeStatusType> fakeStatusTypeValue() const { return _fakeStatusType.value(); }
+	[[nodiscard]] rpl::producer<bool> fakeStatusLoopValue() const { return _fakeStatusLoop.value(); }
 	[[nodiscard]] rpl::producer<bool> vgxAutoUpdateChanges() const { return _vgxAutoUpdate.changes(); }
 
 	friend void to_json(nlohmann::json &j, const AyuSettings &s);
@@ -726,6 +750,9 @@ private:
 	rpl::variable<bool> _vgxAutoUpdate = true;
 	rpl::variable<QString> _vgxUpdateFeedUrl = QString::fromLatin1(
 		VgxUpdate::kDefaultFeedUrl);
+	rpl::variable<bool> _disableTypingStatus = false;
+	rpl::variable<FakeStatusType> _fakeStatusType = FakeStatusType::Off;
+	rpl::variable<bool> _fakeStatusLoop = false;
 
 	rpl::variable<bool> _useGlobalGhostMode = true;
 	std::map<uint64, std::unique_ptr<GhostModeAccountSettings>> _ghostAccounts;

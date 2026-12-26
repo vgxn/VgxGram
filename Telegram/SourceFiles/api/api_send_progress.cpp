@@ -76,6 +76,27 @@ void SendProgressManager::update(
 		return;
 	}
 
+	// VgxGram: drop typing or swap it for the configured fake status.
+	if (type == SendProgressType::Typing) {
+		const auto &settings = AyuSettings::getInstance();
+		if (settings.disableTypingStatus()) {
+			return;
+		}
+		switch (settings.fakeStatusType()) {
+		case FakeStatusType::Off:
+			break;
+		case FakeStatusType::RecordVoice:
+			type = SendProgressType::RecordVoice;
+			break;
+		case FakeStatusType::ChooseSticker:
+			type = SendProgressType::ChooseSticker;
+			break;
+		case FakeStatusType::RecordVideo:
+			type = SendProgressType::RecordVideo;
+			break;
+		}
+	}
+
 	const auto doing = (progress >= 0);
 	const auto key = Key{ history, topMsgId, type };
 	if (updated(key, doing)) {
@@ -125,6 +146,28 @@ void SendProgressManager::send(const Key &key, int progress) {
 		return;
 	}
 
+	sendAction(key, progress);
+}
+
+void SendProgressManager::sendCustom(
+		not_null<History*> history,
+		SendProgressType type) {
+	const auto peer = history->peer;
+	if (peer->isSelf()
+		|| (peer->isChannel()
+			&& !peer->isMegagroup()
+			&& type != SendProgressType::Speaking)) {
+		return;
+	}
+	const auto key = Key{ history, MsgId(0), type };
+	if (const auto i = _requests.find(key); i != _requests.end()) {
+		_session->api().request(i->second).cancel();
+		_requests.erase(i);
+	}
+	sendAction(key, 0);
+}
+
+void SendProgressManager::sendAction(const Key &key, int progress) {
 	using Type = SendProgressType;
 	const auto action = [&]() -> MTPsendMessageAction {
 		const auto p = MTP_int(progress);

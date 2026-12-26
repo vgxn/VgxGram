@@ -72,6 +72,9 @@ public:
 		SendProgressType type);
 	void cancelTyping(not_null<History*> history);
 
+	// VgxGram: send one action right now, bypassing throttle and ghost filter.
+	void sendCustom(not_null<History*> history, SendProgressType type);
+
 private:
 	struct Key {
 		not_null<History*> history;
@@ -90,6 +93,7 @@ private:
 	bool updated(const Key &key, bool doing);
 
 	void send(const Key &key, int progress);
+	void sendAction(const Key &key, int progress);
 	void done(mtpRequestId requestId);
 
 	[[nodiscard]] bool skipRequest(const Key &key) const;

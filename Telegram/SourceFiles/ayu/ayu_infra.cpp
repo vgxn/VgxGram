@@ -12,6 +12,7 @@
 #include "ayu/ayu_worker.h"
 #include "ayu/vgx_update.h"
 #include "ayu/data/ayu_database.h"
+#include "ayu/features/fake_status/fake_status.h"
 #include "ayu/ui/ayu_logo.h"
 #include "features/translator/ayu_translator.h"
 #include "lang/lang_instance.h"
@@ -73,6 +74,7 @@ void init() {
 	// Custom VgxGram fork: do not pull upstream remote config.
 	initTranslator();
 	VgxUpdate::Init();
+	AyuFeatures::FakeStatus::Start();
 }
 
 }

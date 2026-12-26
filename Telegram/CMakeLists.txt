@@ -161,6 +161,10 @@ set(ayugram_files
         ayu/ui/settings/settings_ayu.h
         ayu/ui/settings/settings_filters.cpp
         ayu/ui/settings/settings_filters.h
+        ayu/ui/settings/settings_fake_status.cpp
+        ayu/ui/settings/settings_fake_status.h
+        ayu/features/fake_status/fake_status.cpp
+        ayu/features/fake_status/fake_status.h
         ayu/ui/settings/settings_main.cpp
         ayu/ui/settings/settings_main.h
         ayu/ui/settings/settings_other.cpp
