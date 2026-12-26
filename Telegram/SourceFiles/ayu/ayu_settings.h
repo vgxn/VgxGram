@@ -60,7 +60,7 @@ enum class FakeStatusType {
 	RecordVideo = 3,
 };
 
-// VgxGram: TikTok-style message bubble palettes.
+// VgxGram: TikTok-style message bubble palettes (outgoing bubbles only).
 enum class MessageBubbleStyle {
 	Default = 0,
 	OliviaRodrigo = 1,
