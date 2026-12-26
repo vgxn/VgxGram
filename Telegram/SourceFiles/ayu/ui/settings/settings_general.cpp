@@ -11,8 +11,10 @@
 #include "ayu/ui/settings/ayu_builder.h"
 #include "ayu/ui/settings/settings_ayu_utils.h"
 #include "ayu/ui/settings/settings_main.h"
+#include "ayu/vgx_update.h"
 #include "base/platform/base_platform_info.h"
 #include "core/application.h"
+#include "core/version.h"
 #include "lang/lang_text_entity.h"
 #include "platform/platform_translate_provider.h"
 #include "settings/settings_builder.h"
@@ -307,6 +309,26 @@ void BuildQoLToggles(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 			}
 		},
 		.toggledWhenAll = false,
+	});
+
+	builder.addSubsectionTitle(rpl::single(QString("Обновления")));
+
+	ayu.addSettingToggle({
+		.id = u"vgx/autoUpdate"_q,
+		.title = rpl::single(QString("Автоматически проверять обновления")),
+		.getter = &AyuSettings::vgxAutoUpdate,
+		.setter = &AyuSettings::setVgxAutoUpdate,
+	});
+
+	builder.addButton({
+		.id = u"vgx/checkUpdates"_q,
+		.title = rpl::single(QString("Проверить обновления")),
+		.st = &st::settingsButtonNoIcon,
+		.label = rpl::single(
+			QString("VgxGram v") + QString::fromLatin1(AppVersionStr)),
+		.onClick = [=] {
+			VgxUpdate::CheckForUpdates(controller, true);
+		},
 	});
 }
 

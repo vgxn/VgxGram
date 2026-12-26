@@ -10,6 +10,7 @@
 #include "ayu/ayu_settings.h"
 #include "ayu/ayu_ui_settings.h"
 #include "ayu/ayu_worker.h"
+#include "ayu/vgx_update.h"
 #include "ayu/data/ayu_database.h"
 #include "ayu/ui/ayu_logo.h"
 #include "features/translator/ayu_translator.h"
@@ -52,10 +53,6 @@ void initWorker() {
 	AyuWorker::initialize();
 }
 
-void initRCManager() {
-	RCManager::getInstance().start();
-}
-
 void initTranslator() {
 	Ayu::Translator::TranslateManager::init();
 }
@@ -73,8 +70,9 @@ void init() {
 	initUiSettings();
 	initIcon();
 	initWorker();
-	initRCManager();
+	// Custom VgxGram fork: do not pull upstream remote config.
 	initTranslator();
+	VgxUpdate::Init();
 }
 
 }

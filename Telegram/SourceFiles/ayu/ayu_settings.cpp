@@ -1094,6 +1094,18 @@ void AyuSettings::setGhostOnStartup(bool val) {
 	save();
 }
 
+void AyuSettings::setVgxAutoUpdate(bool val) {
+	if (_vgxAutoUpdate.current() == val) return;
+	_vgxAutoUpdate = val;
+	save();
+}
+
+void AyuSettings::setVgxUpdateFeedUrl(const QString &val) {
+	if (_vgxUpdateFeedUrl.current() == val) return;
+	_vgxUpdateFeedUrl = val;
+	save();
+}
+
 void to_json(nlohmann::json &j, const AyuSettings &s) {
 	auto ghostAccounts = nlohmann::json::object();
 	for (const auto &[key, value] : s._ghostAccounts) {
@@ -1191,6 +1203,8 @@ void to_json(nlohmann::json &j, const AyuSettings &s) {
 		{"singleCornerRadius", s._singleCornerRadius.current()},
 		{"streamerMode", s._streamerMode.current()},
 		{"ghostOnStartup", s._ghostOnStartup.current()},
+		{"vgxAutoUpdate", s._vgxAutoUpdate.current()},
+		{"vgxUpdateFeedUrl", s._vgxUpdateFeedUrl.current()},
 		{"messageShotSettings", s._messageShotSettings}
 	};
 }
@@ -1296,6 +1310,8 @@ void from_json(const nlohmann::json &j, AyuSettings &s) {
 	s._singleCornerRadius = j.value("singleCornerRadius", defaults._singleCornerRadius.current());
 	s._streamerMode = j.value("streamerMode", defaults._streamerMode.current());
 	s._ghostOnStartup = j.value("ghostOnStartup", defaults._ghostOnStartup.current());
+	s._vgxAutoUpdate = j.value("vgxAutoUpdate", defaults._vgxAutoUpdate.current());
+	s._vgxUpdateFeedUrl = j.value("vgxUpdateFeedUrl", defaults._vgxUpdateFeedUrl.current());
 
 	if (j.contains("messageShotSettings") && j["messageShotSettings"].is_object()) {
 		j["messageShotSettings"].get_to(s._messageShotSettings);

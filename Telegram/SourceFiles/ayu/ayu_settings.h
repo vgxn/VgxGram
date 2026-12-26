@@ -8,6 +8,7 @@
 
 #include "ayu/libs/json.hpp"
 #include "ayu/libs/json_ext.hpp"
+#include "ayu/vgx_update.h"
 #include "rpl/lifetime.h"
 #include "rpl/producer.h"
 #include "rpl/variable.h"
@@ -354,6 +355,8 @@ public:
 	[[nodiscard]] bool singleCornerRadius() const { return _singleCornerRadius.current(); }
 	[[nodiscard]] bool streamerMode() const { return _streamerMode.current(); }
 	[[nodiscard]] bool ghostOnStartup() const { return _ghostOnStartup.current(); }
+	[[nodiscard]] bool vgxAutoUpdate() const { return _vgxAutoUpdate.current(); }
+	[[nodiscard]] QString vgxUpdateFeedUrl() const { return _vgxUpdateFeedUrl.current(); }
 
 	void setSaveDeletedMessages(bool val);
 	void setSaveMessagesHistory(bool val);
@@ -442,6 +445,8 @@ public:
 	void setSingleCornerRadius(bool val);
 	void setStreamerMode(bool val);
 	void setGhostOnStartup(bool val);
+	void setVgxAutoUpdate(bool val);
+	void setVgxUpdateFeedUrl(const QString &val);
 
 	[[nodiscard]] rpl::producer<bool> useGlobalGhostModeValue() const { return _useGlobalGhostMode.value(); }
 	[[nodiscard]] rpl::producer<bool> useGlobalGhostModeChanges() const { return _useGlobalGhostMode.changes(); }
@@ -619,6 +624,8 @@ public:
 	[[nodiscard]] rpl::producer<bool> streamerModeChanges() const { return _streamerMode.changes(); }
 	[[nodiscard]] rpl::producer<bool> ghostOnStartupValue() const { return _ghostOnStartup.value(); }
 	[[nodiscard]] rpl::producer<bool> ghostOnStartupChanges() const { return _ghostOnStartup.changes(); }
+	[[nodiscard]] rpl::producer<bool> vgxAutoUpdateValue() const { return _vgxAutoUpdate.value(); }
+	[[nodiscard]] rpl::producer<bool> vgxAutoUpdateChanges() const { return _vgxAutoUpdate.changes(); }
 
 	friend void to_json(nlohmann::json &j, const AyuSettings &s);
 	friend void from_json(const nlohmann::json &j, AyuSettings &s);
@@ -716,6 +723,9 @@ private:
 	rpl::variable<bool> _singleCornerRadius = false;
 	rpl::variable<bool> _streamerMode = false;
 	rpl::variable<bool> _ghostOnStartup = false;
+	rpl::variable<bool> _vgxAutoUpdate = true;
+	rpl::variable<QString> _vgxUpdateFeedUrl = QString::fromLatin1(
+		VgxUpdate::kDefaultFeedUrl);
 
 	rpl::variable<bool> _useGlobalGhostMode = true;
 	std::map<uint64, std::unique_ptr<GhostModeAccountSettings>> _ghostAccounts;

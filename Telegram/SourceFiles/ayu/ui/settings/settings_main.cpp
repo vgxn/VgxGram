@@ -70,7 +70,7 @@ void BuildVersionInfo(SectionBuilder &builder) {
 			.widget = object_ptr<Ui::FlatLabel>(
 				ctx.container,
 				rpl::single(
-					QString("Custom Fork v")
+					QString("VgxGram v")
 					+ QString::fromLatin1(AppVersionStr)),
 				st::boxTitle),
 			.align = style::al_top,
@@ -101,7 +101,7 @@ void BuildCategories(SectionBuilder &builder) {
 	builder.addSubsectionTitle(tr::ayu_CategoriesHeader());
 
 	builder.addSectionButton({
-		.title = rpl::single(QString("AyuGram")),
+		.title = rpl::single(QString("VgxGram")),
 		.targetSection = AyuGhost::Id(),
 		.icon = { &st::menuIconGroupReactions },
 	});
@@ -137,50 +137,36 @@ void BuildLinks(SectionBuilder &builder) {
 	builder.addDivider();
 	builder.addSkip();
 
-	builder.addSubsectionTitle(tr::ayu_LinksHeader());
-
-	const auto controller = builder.controller();
+	builder.addSubsectionTitle(rpl::single(QString("Ссылки")));
 
 	builder.addButton({
-		.id = u"ayu/channel"_q,
-		.title = tr::ayu_LinksChannel(),
-		.icon = { &st::menuIconChannel },
-		.label = rpl::single(QString("@ayugram")),
-		.onClick = [=] {
-			controller->showPeerByLink(Window::PeerByLinkInfo{
-				.usernameOrId = QString("ayugram"),
-			});
-		},
-	});
-	builder.addButton({
-		.id = u"ayu/chat"_q,
-		.title = tr::ayu_LinksChats(),
-		.icon = { &st::menuIconChats },
-		.label = rpl::single(QString("@ayugramchat")),
-		.onClick = [=] {
-			controller->showPeerByLink(Window::PeerByLinkInfo{
-				.usernameOrId = QString("ayugramchat"),
-			});
-		},
-	});
-	builder.addButton({
-		.id = u"ayu/crowdin"_q,
-		.title = tr::ayu_LinksTranslate(),
-		.icon = { &st::menuIconTranslate },
-		.label = rpl::single(QString("Crowdin")),
-		.onClick = [=] {
-			QDesktopServices::openUrl(
-				QString("https://translate.ayugram.one"));
-		},
-	});
-	builder.addButton({
-		.id = u"ayu/website"_q,
-		.title = tr::ayu_LinksDocumentation(),
+		.id = u"vgx/github"_q,
+		.title = rpl::single(QString("GitHub")),
 		.icon = { &st::menuIconIpAddress },
-		.label = rpl::single(QString("docs.ayugram.one")),
-		.onClick = [=] {
+		.label = rpl::single(QString("vgxn/VgxGram")),
+		.onClick = [] {
 			QDesktopServices::openUrl(
-				QString("https://docs.ayugram.one"));
+				QString("https://github.com/vgxn/VgxGram"));
+		},
+	});
+	builder.addButton({
+		.id = u"vgx/releases"_q,
+		.title = rpl::single(QString("Релизы")),
+		.icon = { &st::menuIconChannel },
+		.label = rpl::single(QString("Обновления и загрузки")),
+		.onClick = [] {
+			QDesktopServices::openUrl(
+				QString("https://github.com/vgxn/VgxGram/releases"));
+		},
+	});
+	builder.addButton({
+		.id = u"vgx/issues"_q,
+		.title = rpl::single(QString("Сообщить о проблеме")),
+		.icon = { &st::menuIconChats },
+		.label = rpl::single(QString("GitHub Issues")),
+		.onClick = [] {
+			QDesktopServices::openUrl(
+				QString("https://github.com/vgxn/VgxGram/issues"));
 		},
 	});
 
