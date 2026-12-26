@@ -4,7 +4,7 @@
 // but be respectful and credit the original author.
 #pragma once
 
-#include <QtCore/QRect>
+#include "ui/chat/message_bubble.h"
 
 class QPainter;
 
@@ -18,15 +18,18 @@ namespace AyuFeatures::BubbleStyles {
 // chat style. Incoming bubbles keep the theme colors.
 void Apply(Ui::ChatStyle &style);
 
-// How many pixels the style sticker may paint above the bubble top
+// How many pixels the style decoration may paint above the bubble top
 // (used to extend the repaint area of a message).
 [[nodiscard]] int DecorationOverflow();
 
-// Paints the style sticker over the top-right corner of an outgoing bubble.
+// Paints the theme frame and corner stickers of a styled outgoing bubble:
+// a rounded border with corner ornaments, the main character on the top-left
+// corner, a small companion on the top-right corner and sparkles.
 // Coordinates are message-local, `bubble` is the bubble rectangle.
 void PaintOutgoingDecoration(
 	QPainter &p,
 	const QRect &bubble,
+	const Ui::BubbleRounding &rounding,
 	int outerWidth);
 
 } // namespace AyuFeatures::BubbleStyles

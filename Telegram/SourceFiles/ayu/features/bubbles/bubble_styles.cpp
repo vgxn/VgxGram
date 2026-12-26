@@ -9,26 +9,33 @@
 #include "ui/emoji_config.h"
 #include "ui/style/style_core_scale.h"
 
+#include <QtCore/QPointF>
 #include <QtCore/QString>
 #include <QtGui/QColor>
 #include <QtGui/QPainter>
+#include <QtGui/QPainterPath>
+#include <QtGui/QPen>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 
 namespace AyuFeatures::BubbleStyles {
 namespace {
 
-// Maximum amount of pixels the sticker sticks out above the bubble top.
-constexpr auto kDecorationOverflow = 12;
+// Maximum amount of pixels the style decoration sticks out above the bubble.
+constexpr auto kDecorationOverflow = 26;
 
 struct Palette {
 	QColor bg;
 	QColor fg;
 	QColor date;
 	QColor link;
+	QColor border;
+	QColor sparkle;
 	const char *emoji = nullptr;
+	const char *extra = nullptr;
 };
 
 [[nodiscard]] QColor Mix(QColor a, QColor b, qreal t) {
@@ -55,7 +62,10 @@ struct Palette {
 			.fg = QColor(0x4a, 0x14, 0x8c),
 			.date = QColor(0xc2, 0x18, 0x5b),
 			.link = QColor(0xad, 0x14, 0x57),
+			.border = QColor(0xc2, 0x18, 0x5b),
+			.sparkle = QColor(0xff, 0xe4, 0xf0),
 			.emoji = "\xF0\x9F\x8C\xB8",
+			.extra = "\xE2\x9C\xA8",
 		};
 	case S::DuckFrog:
 		return {
@@ -63,7 +73,10 @@ struct Palette {
 			.fg = QColor(0x5d, 0x40, 0x37),
 			.date = QColor(0xf9, 0xa8, 0x25),
 			.link = QColor(0xf5, 0x7f, 0x17),
+			.border = QColor(0xf5, 0x7f, 0x17),
+			.sparkle = QColor(0xff, 0xfd, 0xe7),
 			.emoji = "\xF0\x9F\xA6\x86",
+			.extra = "\xF0\x9F\x90\xB8",
 		};
 	case S::BuffCat:
 		return {
@@ -71,7 +84,10 @@ struct Palette {
 			.fg = QColor(0x4e, 0x34, 0x2e),
 			.date = QColor(0xe6, 0x51, 0x00),
 			.link = QColor(0xbf, 0x36, 0x0c),
+			.border = QColor(0xd8, 0x43, 0x15),
+			.sparkle = QColor(0xff, 0xec, 0xd1),
 			.emoji = "\xF0\x9F\x90\xB1",
+			.extra = "\xF0\x9F\x92\xAA",
 		};
 	case S::Capybara:
 		return {
@@ -79,7 +95,10 @@ struct Palette {
 			.fg = QColor(0x3e, 0x27, 0x23),
 			.date = QColor(0x6d, 0x4c, 0x41),
 			.link = QColor(0x4e, 0x34, 0x2e),
+			.border = QColor(0x79, 0x55, 0x48),
+			.sparkle = QColor(0xf3, 0xec, 0xe7),
 			.emoji = "\xF0\x9F\xA6\xAB",
+			.extra = "\xF0\x9F\x8D\x8A",
 		};
 	case S::Frog:
 		return {
@@ -87,7 +106,10 @@ struct Palette {
 			.fg = QColor(0x1b, 0x5e, 0x20),
 			.date = QColor(0x2e, 0x7d, 0x32),
 			.link = QColor(0x1b, 0x5e, 0x20),
+			.border = QColor(0x2e, 0x7d, 0x32),
+			.sparkle = QColor(0xe8, 0xf5, 0xe9),
 			.emoji = "\xF0\x9F\x90\xB8",
+			.extra = "\xF0\x9F\x8D\x80",
 		};
 	case S::CatDog:
 		return {
@@ -95,7 +117,10 @@ struct Palette {
 			.fg = QColor(0x01, 0x57, 0x9b),
 			.date = QColor(0x02, 0x77, 0xbd),
 			.link = QColor(0x01, 0x57, 0x9b),
+			.border = QColor(0x02, 0x77, 0xbd),
+			.sparkle = QColor(0xe1, 0xf5, 0xfe),
 			.emoji = "\xF0\x9F\x90\xB6",
+			.extra = "\xF0\x9F\x90\xB1",
 		};
 	case S::Facepalm:
 		return {
@@ -103,7 +128,10 @@ struct Palette {
 			.fg = QColor(0x31, 0x1b, 0x92),
 			.date = QColor(0x45, 0x27, 0xa0),
 			.link = QColor(0x31, 0x1b, 0x92),
+			.border = QColor(0x45, 0x27, 0xa0),
+			.sparkle = QColor(0xed, 0xe7, 0xf6),
 			.emoji = "\xF0\x9F\xA4\xA6",
+			.extra = "\xF0\x9F\x92\xAB",
 		};
 	case S::InLove:
 		return {
@@ -111,11 +139,143 @@ struct Palette {
 			.fg = QColor(0xb7, 0x1c, 0x1c),
 			.date = QColor(0xc6, 0x28, 0x28),
 			.link = QColor(0xb7, 0x1c, 0x1c),
+			.border = QColor(0xc6, 0x28, 0x28),
+			.sparkle = QColor(0xff, 0xeb, 0xee),
 			.emoji = "\xE2\x9D\xA4",
+			.extra = "\xF0\x9F\x92\x95",
 		};
 	default:
 		return {};
 	}
+}
+
+[[nodiscard]] qreal RadiusOf(Ui::BubbleCornerRounding corner) {
+	using C = Ui::BubbleCornerRounding;
+	switch (corner) {
+	case C::Large:
+	case C::Tail:
+		return Ui::BubbleRadiusLarge();
+	case C::Small:
+		return Ui::BubbleRadiusSmall();
+	default:
+		return 0.;
+	}
+}
+
+[[nodiscard]] QPainterPath RoundedPath(
+		const QRectF &r,
+		qreal topLeft,
+		qreal topRight,
+		qreal bottomRight,
+	qreal bottomLeft) {
+	const auto clampRadius = [&](qreal radius) {
+		return std::clamp(radius, 0., std::min(r.width(), r.height()) / 2.);
+	};
+	const auto tl = clampRadius(topLeft);
+	const auto tr = clampRadius(topRight);
+	const auto br = clampRadius(bottomRight);
+	const auto bl = clampRadius(bottomLeft);
+
+	auto path = QPainterPath();
+	path.moveTo(r.left() + tl, r.top());
+	path.lineTo(r.right() - tr, r.top());
+	if (tr > 0.) {
+		path.arcTo(
+			QRectF(r.right() - 2 * tr, r.top(), 2 * tr, 2 * tr),
+			90., -90.);
+	} else {
+		path.lineTo(r.right(), r.top());
+	}
+	path.lineTo(r.right(), r.bottom() - br);
+	if (br > 0.) {
+		path.arcTo(
+			QRectF(r.right() - 2 * br, r.bottom() - 2 * br, 2 * br, 2 * br),
+			0., -90.);
+	} else {
+		path.lineTo(r.right(), r.bottom());
+	}
+	path.lineTo(r.left() + bl, r.bottom());
+	if (bl > 0.) {
+		path.arcTo(
+			QRectF(r.left(), r.bottom() - 2 * bl, 2 * bl, 2 * bl),
+			-90., -90.);
+	} else {
+		path.lineTo(r.left(), r.bottom());
+	}
+	path.lineTo(r.left(), r.top() + tl);
+	if (tl > 0.) {
+		path.arcTo(
+			QRectF(r.left(), r.top(), 2 * tl, 2 * tl),
+			180., -90.);
+	} else {
+		path.lineTo(r.left(), r.top());
+	}
+	path.closeSubpath();
+	return path;
+}
+
+void DrawEmoji(
+		QPainter &p,
+		EmojiPtr emoji,
+		qreal x,
+		qreal y,
+		qreal size) {
+	if (!emoji) {
+		return;
+	}
+	const auto sprite = Ui::Emoji::GetSizeLarge();
+	const auto base = std::max(1., qreal(sprite) / style::DevicePixelRatio());
+	p.save();
+	p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+	p.translate(x, y);
+	p.scale(size / base, size / base);
+	Ui::Emoji::Draw(p, emoji, sprite, 0, 0);
+	p.restore();
+}
+
+void DrawEmoji(
+		QPainter &p,
+		const char *utf8,
+		qreal x,
+		qreal y,
+		qreal size) {
+	if (!utf8) {
+		return;
+	}
+	const auto emoji = Ui::Emoji::Find(QString::fromUtf8(utf8));
+	if (emoji) {
+		DrawEmoji(p, emoji, x, y, size);
+	}
+}
+
+void DrawSparkle(QPainter &p, QPointF c, qreal r, const QColor &color) {
+	const auto inner = r * 0.30;
+	auto path = QPainterPath();
+	path.moveTo(c.x(), c.y() - r);
+	path.quadTo(
+		c.x() + inner * 0.6, c.y() - inner,
+		c.x() + r, c.y());
+	path.quadTo(
+		c.x() + inner, c.y() + inner * 0.6,
+		c.x(), c.y() + r);
+	path.quadTo(
+		c.x() - inner * 0.6, c.y() + inner,
+		c.x() - r, c.y());
+	path.quadTo(
+		c.x() - inner, c.y() - inner * 0.6,
+		c.x(), c.y() - r);
+	path.closeSubpath();
+	p.fillPath(path, color);
+}
+
+void DrawDiamond(QPainter &p, QPointF c, qreal r, const QColor &color) {
+	auto path = QPainterPath();
+	path.moveTo(c.x(), c.y() - r);
+	path.lineTo(c.x() + r, c.y());
+	path.lineTo(c.x(), c.y() + r);
+	path.lineTo(c.x() - r, c.y());
+	path.closeSubpath();
+	p.fillPath(path, color);
 }
 
 } // namespace
@@ -153,36 +313,132 @@ int DecorationOverflow() {
 void PaintOutgoingDecoration(
 		QPainter &p,
 		const QRect &bubble,
+		const Ui::BubbleRounding &rounding,
 		int outerWidth) {
 	if (bubble.isEmpty()) {
 		return;
 	}
 	const auto colors = PaletteFor(
 		AyuSettings::getInstance().messageBubbleStyle());
-	if (!colors.emoji) {
+	if (!colors.bg.isValid() || !colors.border.isValid()) {
 		return;
 	}
-	const auto emoji = Ui::Emoji::Find(QString::fromUtf8(colors.emoji));
-	if (!emoji) {
-		return;
-	}
-	const auto sprite = Ui::Emoji::GetSizeLarge();
-	const auto base = std::max(1, sprite / style::DevicePixelRatio());
-	const auto size = std::clamp((bubble.height() + 10) / 2, 28, 38);
-	// The sticker sits on the top-right corner of the bubble: a part of it
-	// overlaps the bubble, the rest sticks out to the right and above.
-	const auto inside = (size * 45 + 50) / 100;
-	const auto above = (size * 30 + 50) / 100;
-	auto x = bubble.x() + bubble.width() - inside;
-	if (outerWidth > 0) {
-		x = std::min(x, outerWidth - size - 2);
-	}
-	const auto y = bubble.y() - above;
+
+	const auto rect = QRectF(bubble);
+	const auto tl = RadiusOf(rounding.topLeft);
+	const auto tr = RadiusOf(rounding.topRight);
+	const auto br = RadiusOf(rounding.bottomRight);
+	const auto bl = RadiusOf(rounding.bottomLeft);
+
 	p.save();
-	p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-	p.translate(x, y);
-	p.scale(float64(size) / base, float64(size) / base);
-	Ui::Emoji::Draw(p, emoji, sprite, 0, 0);
+	p.setRenderHint(QPainter::Antialiasing, true);
+
+	// 1. Outer theme border.
+	const auto outerInset = 2.2;
+	const auto outerRect = rect.adjusted(
+		outerInset, outerInset, -outerInset, -outerInset);
+	const auto outerWidthPen = 2.4;
+	auto outerPen = QPen(colors.border, outerWidthPen);
+	outerPen.setJoinStyle(Qt::RoundJoin);
+	outerPen.setCapStyle(Qt::RoundCap);
+	p.setPen(outerPen);
+	p.setBrush(Qt::NoBrush);
+	p.drawPath(RoundedPath(
+		outerRect,
+		std::max(0., tl - outerInset),
+		std::max(0., tr - outerInset),
+		std::max(0., br - outerInset),
+		std::max(0., bl - outerInset)));
+
+	// 2. Inner thin frame line.
+	const auto innerInset = 5.6;
+	const auto innerRect = rect.adjusted(
+		innerInset, innerInset, -innerInset, -innerInset);
+	const auto innerRadii = std::array<qreal, 4>{
+		std::max(0., tl - innerInset),
+		std::max(0., tr - innerInset),
+		std::max(0., br - innerInset),
+		std::max(0., bl - innerInset),
+	};
+	if (innerRect.width() > 8. && innerRect.height() > 8.) {
+		auto innerPen = QPen(colors.border, 1.0);
+		innerPen.setJoinStyle(Qt::RoundJoin);
+		auto lineColor = colors.border;
+		lineColor.setAlphaF(0.55);
+		innerPen.setColor(lineColor);
+		p.setPen(innerPen);
+		p.drawPath(RoundedPath(
+			innerRect,
+			innerRadii[0],
+			innerRadii[1],
+			innerRadii[2],
+			innerRadii[3]));
+
+		// Corner ornaments: a small gem on each inner-line corner.
+		const auto diag = 0.7071;
+		const auto gem = [&](qreal radius, QPointF cornerCenter, qreal sx, qreal sy) {
+			const auto offset = radius * diag;
+			DrawDiamond(
+				p,
+				QPointF(cornerCenter.x() + sx * offset, cornerCenter.y() + sy * offset),
+				2.3,
+				colors.border);
+		};
+		gem(innerRadii[0],
+			QPointF(innerRect.left() + innerRadii[0], innerRect.top() + innerRadii[0]),
+			1., 1.);
+		gem(innerRadii[1],
+			QPointF(innerRect.right() - innerRadii[1], innerRect.top() + innerRadii[1]),
+			-1., 1.);
+		gem(innerRadii[2],
+			QPointF(innerRect.right() - innerRadii[2], innerRect.bottom() - innerRadii[2]),
+			-1., -1.);
+		gem(innerRadii[3],
+			QPointF(innerRect.left() + innerRadii[3], innerRect.bottom() - innerRadii[3]),
+			1., -1.);
+	}
+
+	// 3. Characters: the main one sits on the top-left corner, mostly
+	// outside the bubble, a smaller companion on the top-right corner.
+	const auto mainSize = std::clamp((bubble.height() + 10) / 2., 30., 40.);
+	const auto extraSize = std::clamp(mainSize * 0.72, 22., 29.);
+	const auto mainX = bubble.x() - mainSize * 0.72;
+	const auto mainY = bubble.y() - mainSize * 0.58;
+	auto extraX = bubble.right() - extraSize * 0.55;
+	if (outerWidth > 0) {
+		extraX = std::min(extraX, outerWidth - extraSize - 2.);
+	}
+	const auto extraY = bubble.y() - extraSize * 0.42;
+
+	DrawEmoji(p, colors.emoji, mainX, mainY, mainSize);
+	DrawEmoji(p, colors.extra, extraX, extraY, extraSize);
+
+	// 4. Sparkles between the two characters above the bubble.
+	const auto sparkleBase = QPointF(
+		extraX - 10.,
+		bubble.y() - 6.);
+	const auto sparkle1 = QPointF(sparkleBase.x(), sparkleBase.y());
+	const auto sparkle2 = QPointF(
+		extraX - 22.,
+		bubble.y() - 1.);
+	const auto sparkle3 = QPointF(
+		extraX - 11.,
+		bubble.y() - 15.);
+	const auto starColor = colors.border;
+	auto soft = starColor;
+	soft.setAlphaF(0.85);
+	p.setPen(Qt::NoPen);
+	auto shadow = starColor;
+	shadow.setAlphaF(0.35);
+	DrawSparkle(p, sparkle1, 5.2, shadow);
+	DrawSparkle(p, sparkle1, 4.0, soft);
+	DrawSparkle(p, sparkle1, 1.8, colors.sparkle);
+	DrawSparkle(p, sparkle2, 3.0, shadow);
+	DrawSparkle(p, sparkle2, 2.2, soft);
+	DrawSparkle(p, sparkle3, 3.4, shadow);
+	DrawSparkle(p, sparkle3, 2.5, soft);
+	DrawSparkle(p, sparkle3, 1.1, colors.sparkle);
+
 	p.restore();
 }
 

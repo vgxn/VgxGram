@@ -2231,7 +2231,7 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 			media->paintBubbleFireworks(p, g, context.now);
 		}
 
-		// VgxGram: TikTok-style sticker over the top-right corner of the
+		// VgxGram: TikTok-style theme frame and corner stickers of the
 		// outgoing bubble (painted last, over the message content).
 		if (context.outbg
 			&& !context.selected()
@@ -2240,6 +2240,7 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 			AyuFeatures::BubbleStyles::PaintOutgoingDecoration(
 				p,
 				g,
+				simple.rounding,
 				width());
 		}
 	} else if (media && media->isDisplayed()) {
