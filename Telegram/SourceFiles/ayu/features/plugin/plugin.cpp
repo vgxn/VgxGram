@@ -220,7 +220,8 @@ void WriteEvent(const QString &json) {
 		LOG(("Plugin: cannot write event file %1").arg(path));
 		return;
 	}
-	if (file.write(json.toUtf8()) != json.size()) {
+	const auto data = json.toUtf8();
+	if (file.write(data) != data.size()) {
 		LOG(("Plugin: short write for %1").arg(path));
 	}
 	file.close();

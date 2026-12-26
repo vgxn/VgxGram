@@ -1414,6 +1414,7 @@ void AddMessageActions(
 		AyuUi::AddHideMessageAction(menu, request.item);
 		AyuUi::AddUserMessagesAction(menu, request.item);
 		AyuUi::AddRepeatMessageAction(menu, request.item, context);
+		AyuUi::AddBubbleStyleAction(menu, request.item);
 		AyuUi::AddMessageDetailsAction(menu, request.item);
 	}
 

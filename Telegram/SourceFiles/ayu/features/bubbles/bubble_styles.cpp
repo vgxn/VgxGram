@@ -25,7 +25,7 @@ namespace AyuFeatures::BubbleStyles {
 namespace {
 
 // Maximum amount of pixels the style decoration sticks out above the bubble.
-constexpr auto kDecorationOverflow = 10;
+constexpr auto kDecorationOverflow = 14;
 
 struct Palette {
 	QColor bg;
@@ -33,9 +33,8 @@ struct Palette {
 	QColor date;
 	QColor link;
 	QColor border;
-	QColor sparkle;
+	QColor accent;
 	const char *emoji = nullptr;
-	const char *extra = nullptr;
 };
 
 [[nodiscard]] QColor Mix(QColor a, QColor b, qreal t) {
@@ -63,9 +62,8 @@ struct Palette {
 			.date = QColor(0xc2, 0x18, 0x5b),
 			.link = QColor(0xad, 0x14, 0x57),
 			.border = QColor(0xc2, 0x18, 0x5b),
-			.sparkle = QColor(0xff, 0xe4, 0xf0),
+			.accent = QColor(0x7b, 0x2c, 0xbf),
 			.emoji = "\xF0\x9F\x8C\xB8",
-			.extra = "\xE2\x9C\xA8",
 		};
 	case S::DuckFrog:
 		return {
@@ -74,9 +72,8 @@ struct Palette {
 			.date = QColor(0xf9, 0xa8, 0x25),
 			.link = QColor(0xf5, 0x7f, 0x17),
 			.border = QColor(0xf5, 0x7f, 0x17),
-			.sparkle = QColor(0xff, 0xfd, 0xe7),
+			.accent = QColor(0xf5, 0x7f, 0x17),
 			.emoji = "\xF0\x9F\xA6\x86",
-			.extra = "\xF0\x9F\x90\xB8",
 		};
 	case S::BuffCat:
 		return {
@@ -85,9 +82,8 @@ struct Palette {
 			.date = QColor(0xe6, 0x51, 0x00),
 			.link = QColor(0xbf, 0x36, 0x0c),
 			.border = QColor(0xd8, 0x43, 0x15),
-			.sparkle = QColor(0xff, 0xec, 0xd1),
+			.accent = QColor(0xd8, 0x43, 0x15),
 			.emoji = "\xF0\x9F\x90\xB1",
-			.extra = "\xF0\x9F\x92\xAA",
 		};
 	case S::Capybara:
 		return {
@@ -96,9 +92,8 @@ struct Palette {
 			.date = QColor(0x6d, 0x4c, 0x41),
 			.link = QColor(0x4e, 0x34, 0x2e),
 			.border = QColor(0x79, 0x55, 0x48),
-			.sparkle = QColor(0xf3, 0xec, 0xe7),
+			.accent = QColor(0x79, 0x55, 0x48),
 			.emoji = "\xF0\x9F\xA6\xAB",
-			.extra = "\xF0\x9F\x8D\x8A",
 		};
 	case S::Frog:
 		return {
@@ -107,9 +102,8 @@ struct Palette {
 			.date = QColor(0x2e, 0x7d, 0x32),
 			.link = QColor(0x1b, 0x5e, 0x20),
 			.border = QColor(0x2e, 0x7d, 0x32),
-			.sparkle = QColor(0xe8, 0xf5, 0xe9),
+			.accent = QColor(0x2e, 0x7d, 0x32),
 			.emoji = "\xF0\x9F\x90\xB8",
-			.extra = "\xF0\x9F\x8D\x80",
 		};
 	case S::CatDog:
 		return {
@@ -118,20 +112,20 @@ struct Palette {
 			.date = QColor(0x02, 0x77, 0xbd),
 			.link = QColor(0x01, 0x57, 0x9b),
 			.border = QColor(0x02, 0x77, 0xbd),
-			.sparkle = QColor(0xe1, 0xf5, 0xfe),
+			.accent = QColor(0x02, 0x77, 0xbd),
 			.emoji = "\xF0\x9F\x90\xB6",
-			.extra = "\xF0\x9F\x90\xB1",
 		};
 	case S::Facepalm:
+		// Dark bubble with a thin gold frame and purple corner accents,
+		// like the TikTok bubble style.
 		return {
-			.bg = QColor(0xd1, 0xc4, 0xe9),
-			.fg = QColor(0x31, 0x1b, 0x92),
-			.date = QColor(0x45, 0x27, 0xa0),
-			.link = QColor(0x31, 0x1b, 0x92),
-			.border = QColor(0x45, 0x27, 0xa0),
-			.sparkle = QColor(0xed, 0xe7, 0xf6),
+			.bg = QColor(0x2b, 0x2b, 0x2e),
+			.fg = QColor(0xf1, 0xed, 0xe3),
+			.date = QColor(0xd9, 0xb4, 0x5c),
+			.link = QColor(0xe6, 0xc4, 0x74),
+			.border = QColor(0xc7, 0xa1, 0x45),
+			.accent = QColor(0x62, 0x2f, 0xc9),
 			.emoji = "\xF0\x9F\xA4\xA6",
-			.extra = "\xF0\x9F\x92\xAB",
 		};
 	case S::InLove:
 		return {
@@ -140,9 +134,8 @@ struct Palette {
 			.date = QColor(0xc6, 0x28, 0x28),
 			.link = QColor(0xb7, 0x1c, 0x1c),
 			.border = QColor(0xc6, 0x28, 0x28),
-			.sparkle = QColor(0xff, 0xeb, 0xee),
+			.accent = QColor(0xc6, 0x28, 0x28),
 			.emoji = "\xE2\x9D\xA4",
-			.extra = "\xF0\x9F\x92\x95",
 		};
 	default:
 		return {};
@@ -167,7 +160,7 @@ struct Palette {
 		qreal topLeft,
 		qreal topRight,
 		qreal bottomRight,
-	qreal bottomLeft) {
+		qreal bottomLeft) {
 	const auto clampRadius = [&](qreal radius) {
 		return std::clamp(radius, 0., std::min(r.width(), r.height()) / 2.);
 	};
@@ -248,36 +241,6 @@ void DrawEmoji(
 	}
 }
 
-void DrawSparkle(QPainter &p, QPointF c, qreal r, const QColor &color) {
-	const auto inner = r * 0.30;
-	auto path = QPainterPath();
-	path.moveTo(c.x(), c.y() - r);
-	path.quadTo(
-		c.x() + inner * 0.6, c.y() - inner,
-		c.x() + r, c.y());
-	path.quadTo(
-		c.x() + inner, c.y() + inner * 0.6,
-		c.x(), c.y() + r);
-	path.quadTo(
-		c.x() - inner * 0.6, c.y() + inner,
-		c.x() - r, c.y());
-	path.quadTo(
-		c.x() - inner, c.y() - inner * 0.6,
-		c.x(), c.y() - r);
-	path.closeSubpath();
-	p.fillPath(path, color);
-}
-
-void DrawDiamond(QPainter &p, QPointF c, qreal r, const QColor &color) {
-	auto path = QPainterPath();
-	path.moveTo(c.x(), c.y() - r);
-	path.lineTo(c.x() + r, c.y());
-	path.lineTo(c.x(), c.y() + r);
-	path.lineTo(c.x() - r, c.y());
-	path.closeSubpath();
-	p.fillPath(path, color);
-}
-
 } // namespace
 
 void Apply(Ui::ChatStyle &style) {
@@ -333,12 +296,11 @@ void PaintOutgoingDecoration(
 	p.save();
 	p.setRenderHint(QPainter::Antialiasing, true);
 
-	// 1. Outer theme border.
-	const auto outerInset = 2.2;
+	// 1. Thin outer frame line that hugs the bubble edge.
+	const auto outerInset = 1.4;
 	const auto outerRect = rect.adjusted(
 		outerInset, outerInset, -outerInset, -outerInset);
-	const auto outerWidthPen = 2.4;
-	auto outerPen = QPen(colors.border, outerWidthPen);
+	auto outerPen = QPen(colors.border, 1.6);
 	outerPen.setJoinStyle(Qt::RoundJoin);
 	outerPen.setCapStyle(Qt::RoundCap);
 	p.setPen(outerPen);
@@ -350,8 +312,8 @@ void PaintOutgoingDecoration(
 		std::max(0., br - outerInset),
 		std::max(0., bl - outerInset)));
 
-	// 2. Inner thin frame line.
-	const auto innerInset = 5.6;
+	// 2. Thin inner frame line with a gap, like TikTok bubble frames.
+	const auto innerInset = 4.2;
 	const auto innerRect = rect.adjusted(
 		innerInset, innerInset, -innerInset, -innerInset);
 	const auto innerRadii = std::array<qreal, 4>{
@@ -360,82 +322,61 @@ void PaintOutgoingDecoration(
 		std::max(0., br - innerInset),
 		std::max(0., bl - innerInset),
 	};
-	if (innerRect.width() > 8. && innerRect.height() > 8.) {
-		auto innerPen = QPen(colors.border, 1.0);
-		innerPen.setJoinStyle(Qt::RoundJoin);
-		auto lineColor = colors.border;
-		lineColor.setAlphaF(0.55);
-		innerPen.setColor(lineColor);
-		p.setPen(innerPen);
-		p.drawPath(RoundedPath(
+	if (innerRect.width() > 10. && innerRect.height() > 10.) {
+		const auto innerPath = RoundedPath(
 			innerRect,
 			innerRadii[0],
 			innerRadii[1],
 			innerRadii[2],
-			innerRadii[3]));
+			innerRadii[3]);
 
-		// Corner ornaments: a small gem on each inner-line corner.
-		const auto diag = 0.7071;
-		const auto gem = [&](qreal radius, QPointF cornerCenter, qreal sx, qreal sy) {
-			const auto offset = radius * diag;
-			DrawDiamond(
-				p,
-				QPointF(cornerCenter.x() + sx * offset, cornerCenter.y() + sy * offset),
-				2.3,
-				colors.border);
-		};
-		gem(innerRadii[0],
-			QPointF(innerRect.left() + innerRadii[0], innerRect.top() + innerRadii[0]),
-			1., 1.);
-		gem(innerRadii[1],
-			QPointF(innerRect.right() - innerRadii[1], innerRect.top() + innerRadii[1]),
-			-1., 1.);
-		gem(innerRadii[2],
-			QPointF(innerRect.right() - innerRadii[2], innerRect.bottom() - innerRadii[2]),
-			-1., -1.);
-		gem(innerRadii[3],
-			QPointF(innerRect.left() + innerRadii[3], innerRect.bottom() - innerRadii[3]),
-			1., -1.);
+		auto innerPen = QPen(colors.border, 0.8);
+		innerPen.setJoinStyle(Qt::RoundJoin);
+		auto lineColor = colors.border;
+		lineColor.setAlphaF(0.75);
+		innerPen.setColor(lineColor);
+		p.setPen(innerPen);
+		p.setBrush(Qt::NoBrush);
+		p.drawPath(innerPath);
+
+		// 3. Corner wedges: small accent triangles in the opposite corners
+		// (top-right and bottom-left), clipped by the inner frame.
+		if (colors.accent.isValid() && colors.accent != colors.border) {
+			const auto wedge = std::clamp(
+				std::min(innerRect.width(), innerRect.height()) * 0.28,
+				6.,
+				12.);
+
+			auto topRight = QPainterPath();
+			topRight.moveTo(innerRect.right(), innerRect.top());
+			topRight.lineTo(innerRect.right() - wedge, innerRect.top());
+			topRight.lineTo(innerRect.right(), innerRect.top() + wedge);
+			topRight.closeSubpath();
+
+			auto bottomLeft = QPainterPath();
+			bottomLeft.moveTo(innerRect.left(), innerRect.bottom());
+			bottomLeft.lineTo(innerRect.left() + wedge, innerRect.bottom());
+			bottomLeft.lineTo(innerRect.left(), innerRect.bottom() - wedge);
+			bottomLeft.closeSubpath();
+
+			p.save();
+			p.setClipPath(innerPath);
+			p.setPen(Qt::NoPen);
+			p.fillPath(topRight, colors.accent);
+			p.fillPath(bottomLeft, colors.accent);
+			p.restore();
+		}
 	}
 
-	// 3. Characters: the main one sits on the top-left corner, half
-	// overlapping the bubble; a smaller companion on the top-right corner.
-	// Sizes follow the bubble height so they stay compact like in TikTok.
-	const auto mainSize = std::clamp(bubble.height() * 0.80, 16., 26.);
-	const auto extraSize = std::clamp(mainSize * 0.58, 11., 16.);
-	const auto mainX = bubble.x() - mainSize * 0.55;
-	const auto mainY = bubble.y() - mainSize * 0.22;
-	auto extraX = bubble.right() - extraSize * 0.62;
+	// 4. Single character on the top-left corner, overlapping the frame
+	// (same placement as in TikTok bubble styles).
+	const auto mainSize = std::clamp(bubble.height() * 0.95, 18., 30.);
+	auto mainX = bubble.x() - mainSize * 0.32;
+	auto mainY = bubble.y() - mainSize * 0.38;
 	if (outerWidth > 0) {
-		extraX = std::min(extraX, outerWidth - extraSize);
+		mainX = std::max(mainX, -mainSize * 0.5);
 	}
-	const auto extraY = bubble.y() - extraSize * 0.32;
-
 	DrawEmoji(p, colors.emoji, mainX, mainY, mainSize);
-	DrawEmoji(p, colors.extra, extraX, extraY, extraSize);
-
-	// 4. Small sparkles just inside the top corners of the frame.
-	const auto sparkleLeft = QPointF(
-		bubble.x() + mainSize * 0.58,
-		bubble.y() + 7.);
-	const auto sparkleRight = QPointF(
-		bubble.right() - extraSize * 0.85,
-		bubble.y() + 8.);
-	const auto gemBottom = QPointF(
-		bubble.right() - 7.,
-		bubble.bottom() - 7.);
-	auto soft = colors.border;
-	soft.setAlphaF(0.80);
-	auto shadow = colors.border;
-	shadow.setAlphaF(0.30);
-	p.setPen(Qt::NoPen);
-	DrawSparkle(p, sparkleLeft, 3.2, shadow);
-	DrawSparkle(p, sparkleLeft, 2.4, soft);
-	DrawSparkle(p, sparkleLeft, 1.1, colors.sparkle);
-	DrawSparkle(p, sparkleRight, 2.7, shadow);
-	DrawSparkle(p, sparkleRight, 2.0, soft);
-	DrawSparkle(p, sparkleRight, 0.9, colors.sparkle);
-	DrawDiamond(p, gemBottom, 1.8, soft);
 
 	p.restore();
 }

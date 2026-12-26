@@ -43,12 +43,6 @@ QString PluginTitle(const Plugin::PluginInfo &info) {
 		: info.name + QString(" v") + info.version;
 }
 
-QString CatalogTitle(const Plugin::CatalogEntry &entry) {
-	return entry.version.isEmpty()
-		? entry.name
-		: entry.name + QString(" v") + entry.version;
-}
-
 void BuildPlugins(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 	auto *settings = &AyuSettings::getInstance();
 	const auto controller = builder.controller();
@@ -114,8 +108,7 @@ void BuildInstalled(SectionBuilder &builder) {
 
 	if (list.empty()) {
 		builder.addDividerText(rpl::single(QString(
-			"Плагинов пока нет. Установите их из магазина ниже или "
-			"положите .py-файл в папку плагинов.")));
+			"Плагинов пока нет. Положите .py-файл в папку плагинов.")));
 	}
 
 	for (const auto &info : list) {
@@ -185,103 +178,6 @@ void BuildInstalled(SectionBuilder &builder) {
 	});
 }
 
-void BuildCatalog(SectionBuilder &builder) {
-	const auto controller = builder.controller();
-	const auto showOther = builder.showOther();
-	const auto weak = base::make_weak(controller);
-	const auto entries = Plugin::Catalog();
-
-	builder.addSubsectionTitle(rpl::single(QString("Магазин плагинов")));
-
-	builder.addButton({
-		.id = u"vgx/catalogRefresh"_q,
-		.title = rpl::single(QString("Обновить каталог")),
-		.st = &st::settingsButtonNoIcon,
-		.onClick = [=] {
-			if (weak) {
-				weak->showToast(QString("Загрузка каталога…"));
-			}
-			Plugin::RefreshCatalog([=](bool ok, const QString &error) {
-				if (!weak) {
-					return;
-				}
-				weak->showToast(ok
-					? QString("Каталог обновлён")
-					: QString("Не удалось обновить каталог: ") + error);
-				if (ok && showOther) {
-					showOther(VgxPlugin::Id());
-				}
-			});
-		},
-	});
-
-	if (entries.empty()) {
-		builder.addDividerText(rpl::single(QString(
-			"Каталог недоступен. Нажмите «Обновить каталог» — если "
-			"интернет есть, каталог загрузится с GitHub.")));
-		return;
-	}
-
-	builder.addDividerText(rpl::single(
-		QString("Доступно плагинов: %1. Установка кладёт .py-файл в папку "
-			"плагинов, и хост подхватывает его сразу.")
-			.arg(int(entries.size()))));
-
-	for (const auto &entry : entries) {
-		const auto title = CatalogTitle(entry);
-		const auto installed = entry.installed;
-		builder.addButton({
-			.id = u"vgx/store/"_q + entry.file,
-			.title = rpl::single(title),
-			.st = &st::settingsButtonNoIcon,
-			.label = rpl::single(installed
-				? QString("установлен")
-				: QString("установить")),
-			.onClick = [=] {
-				if (installed) {
-					if (weak) {
-						weak->showToast(QString("Плагин уже установлен"));
-					}
-					return;
-				}
-				if (weak) {
-					weak->showToast(
-						QString("Установка: ") + title + QString("…"));
-				}
-				Plugin::InstallPlugin(entry, [=](bool ok, const QString &error) {
-					if (!weak) {
-						return;
-					}
-					weak->showToast(ok
-						? QString("Плагин установлен: ") + title
-						: QString("Ошибка установки: ") + error);
-					if (ok && showOther) {
-						showOther(VgxPlugin::Id());
-					}
-				});
-			},
-		});
-
-		auto details = QStringList();
-		if (!entry.description.isEmpty()) {
-			details.push_back(entry.description);
-		}
-		auto meta = QStringList();
-		if (!entry.author.isEmpty()) {
-			meta.push_back(QString("автор: ") + entry.author);
-		}
-		if (entry.bundled) {
-			meta.push_back(QString("встроенный"));
-		}
-		if (!meta.isEmpty()) {
-			details.push_back(meta.join(QString(" · ")));
-		}
-		if (!details.isEmpty()) {
-			builder.addDividerText(rpl::single(details.join('\n')));
-		}
-	}
-}
-
 const auto kMeta = BuildHelper({
 	.id = VgxPlugin::Id(),
 	.parentId = AyuMain::Id(),
@@ -294,8 +190,6 @@ const auto kMeta = BuildHelper({
 	BuildPlugins(builder, ayu);
 	builder.addSkip();
 	BuildInstalled(builder);
-	builder.addSkip();
-	BuildCatalog(builder);
 	builder.addSkip();
 });
 

@@ -12,6 +12,7 @@
 #include "ayu/ui/ayu_logo.h"
 #include "ayu/ui/settings/settings_appearance.h"
 #include "ayu/ui/settings/settings_ayu.h"
+#include "ayu/ui/settings/settings_ayu_utils.h"
 #include "ayu/ui/settings/settings_bubbles.h"
 #include "ayu/ui/settings/settings_chats.h"
 #include "ayu/ui/settings/settings_fake_status.h"
@@ -124,11 +125,13 @@ void BuildCategories(SectionBuilder &builder) {
 		.targetSection = VgxProxy::Id(),
 		.icon = { &st::menuIconNetwork },
 	});
-	builder.addSectionButton({
+	if (const auto plugins = builder.addSectionButton({
 		.title = rpl::single(QString("Плагины")),
 		.targetSection = VgxPlugin::Id(),
 		.icon = { &st::menuIconNetwork },
-	});
+	})) {
+		AddBetaBadge(plugins);
+	}
 	builder.addSectionButton({
 		.title = tr::ayu_CategoryFilters(),
 		.targetSection = AyuFilters::Id(),

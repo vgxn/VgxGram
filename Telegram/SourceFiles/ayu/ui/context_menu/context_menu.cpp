@@ -40,12 +40,17 @@
 #include "main/session/send_as_peers.h"
 #include "styles/style_ayu_icons.h"
 #include "styles/style_layers.h"
+#include "styles/style_media_player.h"
 #include "styles/style_menu_icons.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/widgets/popup_menu.h"
 #include "ui/widgets/menu/menu_add_action_callback_factory.h"
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
+
+#include <array>
+#include <memory>
+#include <utility>
 
 namespace AyuUi {
 
@@ -779,6 +784,39 @@ void AddMessageDetailsAction(not_null<Ui::PopupMenu*> menu, HistoryItem *item) {
 			}
 		},
 	});
+}
+
+void AddBubbleStyleAction(not_null<Ui::PopupMenu*> menu, HistoryItem *item) {
+	if (!item || !item->isRegular() || !item->out()) {
+		return;
+	}
+	static const auto kStyles = std::array{
+		std::pair{ MessageBubbleStyle::Default, "По умолчанию" },
+		std::pair{ MessageBubbleStyle::OliviaRodrigo, "Olivia Rodrigo" },
+		std::pair{ MessageBubbleStyle::DuckFrog, "Утенок с лягушкой" },
+		std::pair{ MessageBubbleStyle::BuffCat, "Кот-силач" },
+		std::pair{ MessageBubbleStyle::Capybara, "Капибара" },
+		std::pair{ MessageBubbleStyle::Frog, "Лягушка" },
+		std::pair{ MessageBubbleStyle::CatDog, "Кот с собакой" },
+		std::pair{ MessageBubbleStyle::Facepalm, "Фейспалм" },
+		std::pair{ MessageBubbleStyle::InLove, "Влюбленный" },
+	};
+	const auto current = AyuSettings::getInstance().messageBubbleStyle();
+	auto submenu = std::make_unique<Ui::PopupMenu>(
+		menu->parentWidget(),
+		menu->st());
+	for (const auto &[style, name] : kStyles) {
+		submenu->addAction(
+			QString::fromUtf8(name),
+			[=] {
+				AyuSettings::getInstance().setMessageBubbleStyle(style);
+			},
+			(style == current) ? &st::mediaPlayerMenuCheck : nullptr);
+	}
+	menu->addAction(
+		u"Стиль пузыря"_q,
+		std::move(submenu),
+		&st::menuIconPalette);
 }
 
 void AddRepeatMessageAction(not_null<Ui::PopupMenu*> menu, HistoryItem *item, HistoryView::Context context) {
