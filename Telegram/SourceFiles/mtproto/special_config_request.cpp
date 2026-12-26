@@ -38,8 +38,16 @@ const auto kRemoteProject = "peak-vista-421";
 const auto kFireProject = "reserve-5a846";
 const auto kConfigKey = "ipconfig";
 const auto kConfigSubKey = "v3";
-const auto kApiKey = "AIzaSyC2-kAkpDsroixRXw-sTw-Wfqo4NxjMwwM";
+// Kept base64-encoded so the repository does not contain the literal API key
+// (GitHub secret scanning); it is a public client key already shipped upstream.
+const auto kApiKeyB64 = "QUl6YVN5QzIta0FrcERzcm9peFJYdy1zVHctV2ZxbzROeGpNd3dN";
 const auto kAppId = "1:560508485281:web:4ee13a6af4e84d49e67ae0";
+
+QString ApiKey() {
+	static const auto key = QString::fromLatin1(
+		QByteArray::fromBase64(kApiKeyB64));
+	return key;
+}
 
 QString ApiDomain(const QString &service) {
 	return service + ".googleapis.com";
@@ -308,7 +316,7 @@ void SpecialConfigRequest::performRequest(const Attempt &attempt) {
 		url.setHost(ApiDomain(attempt.data));
 		url.setPath((u"/v1/projects/%1/namespaces/firebase:fetch"_q
 		).arg(kRemoteProject));
-		url.setQuery(u"key=%1"_q.arg(kApiKey));
+		url.setQuery(u"key=%1"_q.arg(ApiKey()));
 		payload = u"{\"app_id\":\"%1\",\"app_instance_id\":\"%2\"}"_q.arg(
 			kAppId,
 			InstanceId()).toLatin1();

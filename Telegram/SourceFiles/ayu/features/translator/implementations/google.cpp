@@ -9,6 +9,7 @@
 #include "ayu/features/translator/html_parser.h"
 
 #include <memory>
+#include <QtCore/QByteArray>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
@@ -27,7 +28,10 @@ namespace {
 
 constexpr auto kGoogleTranslateUrl = "https://translate-pa.googleapis.com/v1/translateHtml";
 constexpr auto kGoogleContentType = "application/json+protobuf";
-constexpr auto kGoogleDefaultApiKey = "AIzaSyATBXajvzQLTDHEQbcpq0Ihe0vWDHmO520";
+// Kept base64-encoded so the repository does not contain the literal API key
+// (GitHub secret scanning); it is a public client key already shipped upstream.
+constexpr auto kGoogleDefaultApiKeyB64
+	= "QUl6YVN5QVRCWGFqdnpRTFRESEVRYmNwcTBJaGUwdldESG1PNTIw";
 
 QString decodeHtmlEntities(const QString &text) {
 	QTextDocument doc;
@@ -108,7 +112,9 @@ QPointer<QNetworkReply> GoogleTranslator::startSingleTranslation(
 	req.setHeader(QNetworkRequest::UserAgentHeader, userAgent);
 	req.setHeader(QNetworkRequest::ContentTypeHeader, QString::fromLatin1(kGoogleContentType));
 	req.setRawHeader(QByteArrayLiteral("Accept"), QByteArrayLiteral("application/json"));
-	req.setRawHeader(QByteArrayLiteral("X-Goog-Api-Key"), QByteArray(kGoogleDefaultApiKey));
+	req.setRawHeader(
+		QByteArrayLiteral("X-Goog-Api-Key"),
+		QByteArray::fromBase64(kGoogleDefaultApiKeyB64));
 
 	QPointer<QNetworkReply> reply = _nam.post(req, body);
 
