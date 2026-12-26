@@ -6,7 +6,7 @@ PLUGIN = {
     "version": "1.1",
     "author": "VgxGram",
     "description": "Автоответ на слово «привет» и кнопка-команда для тестового сообщения.",
-    "permissions": ["messages"],
+    "permissions": ["messages:read", "messages:send"],
 }
 
 TRIGGER = "привет"

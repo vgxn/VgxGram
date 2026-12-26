@@ -6,7 +6,7 @@ PLUGIN = {
     "version": "1.0",
     "author": "VgxGram",
     "description": "Считает количество сообщений в каналах по каждому чату. Команда выводит сводку в лог плагинов.",
-    "permissions": ["messages"],
+    "permissions": ["messages:read"],
 }
 
 stats = storage.get("stats", {})

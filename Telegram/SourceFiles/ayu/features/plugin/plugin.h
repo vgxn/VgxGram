@@ -29,6 +29,7 @@ struct PluginInfo {
 	QString author;
 	QString description;
 	QStringList permissions;
+	QStringList grantedPermissions;
 	QString error;
 	bool enabled = true;
 	bool loaded = false;
@@ -82,6 +83,20 @@ void InstallPlugin(
 
 bool SetPluginEnabled(const QString &file, bool enabled);
 bool RemovePlugin(const QString &file);
+
+// Permissions: declared in the plugin manifest, granted by the user in UI
+// and stored in <feature-root>/permissions.json (enforced by the Python host).
+[[nodiscard]] QStringList NormalizePermissions(const QStringList &permissions);
+[[nodiscard]] QStringList GrantedPermissions(const QString &file);
+[[nodiscard]] QStringList MissingPermissions(const QStringList &declared,
+	const QStringList &granted);
+[[nodiscard]] bool SetPermission(
+	const QString &file,
+	const QString &permission,
+	bool granted);
+[[nodiscard]] bool GrantAllPermissions(const QString &file);
+[[nodiscard]] QString PermissionTitle(const QString &permission);
+[[nodiscard]] QString PermissionDescription(const QString &permission);
 
 // Fires a UI command registered by the plugin through vgx.command().
 void TriggerCommand(const QString &file, const QString &command);

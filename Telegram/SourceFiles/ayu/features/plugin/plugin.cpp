@@ -8,6 +8,7 @@
 #include "apiwrap.h"
 #include "base/debug_log.h"
 #include "data/data_msg_id.h"
+#include "data/data_peer.h"
 #include "data/data_peer_id.h"
 #include "data/data_session.h"
 #include "history/history.h"
@@ -164,6 +165,50 @@ bool WriteDisabled(const QStringList &list) {
 	return WriteFileAtomic(
 		DisabledPath(),
 		QJsonDocument(array).toJson(QJsonDocument::Compact));
+}
+
+[[nodiscard]] QString PermissionsPath() {
+	return FeatureRoot() + QLatin1Char('/') + QLatin1String("permissions.json");
+}
+
+[[nodiscard]] const QStringList &KnownPermissionIds() {
+	static const auto kList = QStringList{
+		u"messages:read"_q,
+		u"messages:send"_q,
+		u"chats:read"_q,
+		u"network"_q,
+		u"files:plugin"_q,
+		u"clipboard"_q,
+		u"ui"_q,
+	};
+	return kList;
+}
+
+[[nodiscard]] QJsonObject ReadPermissionsObject() {
+	auto file = QFile(PermissionsPath());
+	if (!file.open(QIODevice::ReadOnly)) {
+		return {};
+	}
+	const auto parsed = QJsonDocument::fromJson(file.readAll());
+	file.close();
+	return parsed.isObject() ? parsed.object() : QJsonObject();
+}
+
+bool WritePermissionsObject(const QJsonObject &object) {
+	return WriteFileAtomic(
+		PermissionsPath(),
+		QJsonDocument(object).toJson(QJsonDocument::Compact));
+}
+
+[[nodiscard]] QStringList JsonToStringList(const QJsonValue &value) {
+	auto result = QStringList();
+	for (const auto &item : value.toArray()) {
+		const auto string = item.toString();
+		if (!string.isEmpty()) {
+			result.push_back(string);
+		}
+	}
+	return result;
 }
 
 void EnsurePluginsDir() {
@@ -418,6 +463,7 @@ QString HostLogPath() {
 
 std::vector<PluginInfo> Installed() {
 	auto result = std::vector<PluginInfo>();
+	const auto grantedObject = ReadPermissionsObject();
 	const auto pluginsDir = QDir(PluginsDir());
 	const auto onDisk = pluginsDir.entryList(
 		QStringList{ QStringLiteral("*.py") },
@@ -452,6 +498,13 @@ std::vector<PluginInfo> Installed() {
 				info.loaded = object.value(u"loaded"_q).toBool(false);
 				for (const auto &perm : object.value(u"permissions"_q).toArray()) {
 					info.permissions.push_back(perm.toString());
+				}
+				info.permissions = NormalizePermissions(info.permissions);
+				const auto granted = JsonToStringList(grantedObject.value(name));
+				for (const auto &perm : info.permissions) {
+					if (granted.contains(perm)) {
+						info.grantedPermissions.push_back(perm);
+					}
 				}
 				for (const auto &cmd : object.value(u"commands"_q).toArray()) {
 					const auto cmdObject = cmd.toObject();
@@ -634,7 +687,145 @@ bool RemovePlugin(const QString &file) {
 	if (disabled.removeAll(file) > 0) {
 		WriteDisabled(disabled);
 	}
+	auto permissions = ReadPermissionsObject();
+	if (permissions.contains(file)) {
+		permissions.remove(file);
+		WritePermissionsObject(permissions);
+	}
 	return removed;
+}
+
+QStringList NormalizePermissions(const QStringList &permissions) {
+	auto result = QStringList();
+	const auto append = [&](const QString &perm) {
+		if (!perm.isEmpty() && !result.contains(perm)) {
+			result.push_back(perm);
+		}
+	};
+	for (const auto &raw : permissions) {
+		const auto name = raw.trimmed().toLower();
+		if (name.isEmpty()) {
+			continue;
+		}
+		if (name == u"messages"_q) {
+			append(u"messages:read"_q);
+			append(u"messages:send"_q);
+		} else if (name == u"chats"_q) {
+			append(u"chats:read"_q);
+		} else if (name == u"files"_q) {
+			append(u"files:plugin"_q);
+		} else {
+			append(name);
+		}
+	}
+	return result;
+}
+
+QStringList GrantedPermissions(const QString &file) {
+	if (!IsSafePluginFile(file)) {
+		return {};
+	}
+	return JsonToStringList(ReadPermissionsObject().value(file));
+}
+
+QStringList MissingPermissions(
+		const QStringList &declared,
+		const QStringList &granted) {
+	auto result = QStringList();
+	for (const auto &perm : NormalizePermissions(declared)) {
+		if (!granted.contains(perm)) {
+			result.push_back(perm);
+		}
+	}
+	return result;
+}
+
+bool SetPermission(
+		const QString &file,
+		const QString &permission,
+		bool granted) {
+	if (!IsSafePluginFile(file)) {
+		return false;
+	}
+	const auto perm = permission.trimmed().toLower();
+	if (!KnownPermissionIds().contains(perm)) {
+		return false;
+	}
+	auto object = ReadPermissionsObject();
+	auto list = JsonToStringList(object.value(file));
+	if (granted) {
+		if (!list.contains(perm)) {
+			list.push_back(perm);
+		}
+	} else {
+		list.removeAll(perm);
+	}
+	if (list.isEmpty()) {
+		object.remove(file);
+	} else {
+		object.insert(file, QJsonArray::fromStringList(list));
+	}
+	return WritePermissionsObject(object);
+}
+
+bool GrantAllPermissions(const QString &file) {
+	if (!IsSafePluginFile(file)) {
+		return false;
+	}
+	auto declared = QStringList();
+	for (const auto &info : Installed()) {
+		if (info.file == file) {
+			declared = info.permissions;
+			break;
+		}
+	}
+	if (declared.isEmpty()) {
+		return true;
+	}
+	auto object = ReadPermissionsObject();
+	object.insert(file, QJsonArray::fromStringList(declared));
+	return WritePermissionsObject(object);
+}
+
+QString PermissionTitle(const QString &permission) {
+	if (permission == u"messages:read"_q) {
+		return QStringLiteral("Чтение сообщений");
+	} else if (permission == u"messages:send"_q) {
+		return QStringLiteral("Отправка сообщений");
+	} else if (permission == u"chats:read"_q) {
+		return QStringLiteral("Список чатов");
+	} else if (permission == u"network"_q) {
+		return QStringLiteral("Доступ в интернет");
+	} else if (permission == u"files:plugin"_q) {
+		return QStringLiteral("Файлы плагина");
+	} else if (permission == u"clipboard"_q) {
+		return QStringLiteral("Буфер обмена");
+	} else if (permission == u"ui"_q) {
+		return QStringLiteral("Элементы интерфейса");
+	}
+	return permission;
+}
+
+QString PermissionDescription(const QString &permission) {
+	if (permission == u"messages:read"_q) {
+		return QStringLiteral(
+			"Плагин видит текст и отправителя новых сообщений");
+	} else if (permission == u"messages:send"_q) {
+		return QStringLiteral(
+			"Плагин может отправлять сообщения и автоответы");
+	} else if (permission == u"chats:read"_q) {
+		return QStringLiteral("Плагин видит список чатов");
+	} else if (permission == u"network"_q) {
+		return QStringLiteral("Плагин может обращаться к сети");
+	} else if (permission == u"files:plugin"_q) {
+		return QStringLiteral("Плагин может читать и писать свои файлы");
+	} else if (permission == u"clipboard"_q) {
+		return QStringLiteral("Плагин может использовать буфер обмена");
+	} else if (permission == u"ui"_q) {
+		return QStringLiteral(
+			"Плагин может добавлять кнопки и пункты меню");
+	}
+	return QString();
 }
 
 void TriggerCommand(const QString &file, const QString &command) {
@@ -674,12 +865,30 @@ void NotifyItem(const HistoryItem *item) {
 	const auto type = text.isEmpty()
 		? QStringLiteral("item")
 		: QStringLiteral("message");
+	const auto from = item->from();
+	const auto chatType = peer->isUser()
+		? QStringLiteral("private")
+		: (peer->isChat()
+			? QStringLiteral("group")
+			: (peer->isMegagroup()
+				? QStringLiteral("supergroup")
+				: QStringLiteral("channel")));
 	nlohmann::json j;
 	j["type"] = type;
 	j["chat_id"] = peer->id.value;
 	j["text"] = text;
 	j["item_id"] = item->id.bare;
+	j["message_id"] = item->id.bare;
 	j["is_channel"] = isChannel;
+	j["chat_type"] = chatType.toStdString();
+	j["from_id"] = from->id.value;
+	j["from_name"] = from->name().toStdString();
+	j["is_outgoing"] = item->out();
+	j["date"] = item->date();
+	j["has_media"] = (item->media() != nullptr);
+	if (const auto replyTo = item->replyToId()) {
+		j["reply_to"] = replyTo.bare;
+	}
 	WriteEvent(QString::fromStdString(j.dump()));
 }
 

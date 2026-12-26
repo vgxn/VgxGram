@@ -7,7 +7,7 @@
 # Plugin contract:
 #   PLUGIN = {
 #       "name": "...", "version": "1.0", "author": "...",
-#       "description": "...", "permissions": ["messages", "network"],
+#       "description": "...", "permissions": ["messages:read", "messages:send"],
 #   }
 #   vgx.on('message' | 'item', handler)
 #   vgx.command(name, title)(handler)  /  vgx.command(name, title, handler)
@@ -15,6 +15,12 @@
 #   vgx.farm = {'chat_id': ..., 'reply': '...'}
 #   vgx.send(chat_id, text), vgx.reply(event, text), vgx.log(text)
 #   storage  (per-plugin persistent dict, auto-saved to storage/<plugin>.json)
+#
+# Permissions are granted by the C++ UI in <state-dir>/permissions.json:
+#   { "greeting.py": ["messages:read", "messages:send"] }
+# Without "messages:send" the plugin cannot send (PermissionError);
+# without "messages:read" message handlers receive events without text
+# and sender metadata.
 
 import argparse
 import ast
@@ -24,7 +30,40 @@ import time
 import traceback
 
 
-API_VERSION = 2
+API_VERSION = 3
+
+LEGACY_PERMISSIONS = ['messages:read', 'messages:send']
+
+PERMISSION_ALIASES = {
+	'messages': ['messages:read', 'messages:send'],
+	'chats': ['chats:read'],
+	'files': ['files:plugin'],
+}
+
+KNOWN_PERMISSIONS = (
+	'messages:read',
+	'messages:send',
+	'chats:read',
+	'network',
+	'files:plugin',
+	'clipboard',
+	'ui',
+)
+
+
+def normalize_permissions(values):
+	result = []
+	if not isinstance(values, (list, tuple, set)):
+		return result
+	for raw in values:
+		name = str(raw).strip().lower()
+		if not name:
+			continue
+		expanded = PERMISSION_ALIASES.get(name, [name])
+		for perm in expanded:
+			if perm not in result:
+				result.append(perm)
+	return result
 
 
 class Storage:
@@ -102,15 +141,36 @@ class Storage:
 
 
 class PluginAPI:
-	"""Shared API exposed to plugins as the global `vgx`."""
+	"""Per-plugin API exposed to the plugin as the global `vgx`.
 
-	def __init__(self, host):
+	Every plugin gets its own object, so permissions and registered handlers
+	belong to exactly one plugin file.
+	"""
+
+	def __init__(self, host, plugin_name):
 		self.host = host
+		self.plugin_name = plugin_name
 		self.message_handlers = []
 		self.item_handlers = []
 		self._commands = []
 		self._triggers = {}
 		self._farm = None
+
+	def has_permission(self, permission):
+		return self.host.has_permission(self.plugin_name, permission)
+
+	def require(self, permission):
+		if not self.has_permission(permission):
+			self.host.write_log(
+				'[permission] %s: denied %s' % (self.plugin_name, permission))
+			raise PermissionError('нет разрешения %s' % permission)
+
+	@property
+	def permissions(self):
+		return [
+			perm for perm in self.host.declared_for(self.plugin_name)
+			if self.has_permission(perm)
+		]
 
 	@property
 	def triggers(self):
@@ -120,6 +180,7 @@ class PluginAPI:
 	def triggers(self, value):
 		if value is None:
 			return
+		self.require('messages:send')
 		merged = dict(self._triggers)
 		merged.update(dict(value))
 		self._triggers = merged
@@ -130,7 +191,11 @@ class PluginAPI:
 
 	@farm.setter
 	def farm(self, value):
-		self._farm = None if value is None else dict(value)
+		if value is None:
+			self._farm = None
+			return
+		self.require('messages:send')
+		self._farm = dict(value)
 
 	def on(self, event, handler=None):
 		if callable(event):
@@ -173,15 +238,26 @@ class PluginAPI:
 		return register
 
 	def send(self, chat_id, text):
-		self.host.write_send_request(chat_id, text)
+		self.require('messages:send')
+		self.host.write_send_request(self.plugin_name, chat_id, text)
 
 	def reply(self, event, text):
+		self.require('messages:send')
 		chat_id = event.get('chat_id') if isinstance(event, dict) else None
 		if chat_id is not None:
-			self.host.write_send_request(chat_id, text)
+			self.host.write_send_request(self.plugin_name, chat_id, text)
 
 	def log(self, text):
-		self.host.write_log('[plugin] %s' % text)
+		self.host.write_log('[plugin:%s] %s' % (self.plugin_name, text))
+
+	def scrub_event(self, event):
+		"""Hide text and sender data from plugins without messages:read."""
+		if self.has_permission('messages:read'):
+			return event
+		allowed = ('type', 'chat_id', 'item_id', 'is_channel')
+		result = {key: event[key] for key in allowed if key in event}
+		result['text'] = ''
+		return result
 
 
 class Host:
@@ -199,12 +275,12 @@ class Host:
 		self.channel_log = channel_log
 		self.log = log
 		self.state_dir = state_dir or os.path.dirname(plugins_dir)
-		self.api = PluginAPI(self)
 		self.seen_events = set()
 		self.counter = 0
 		self.loaded = {}
 		self.files = {}
 		self.disabled = set()
+		self.permissions = {}
 		self.last_status = None
 
 	def write_log(self, text):
@@ -215,14 +291,48 @@ class Host:
 			except OSError:
 				pass
 
-	def write_send_request(self, chat_id, text):
+	def write_send_request(self, plugin_name, chat_id, text):
 		self.counter += 1
 		path = os.path.join(
 			self.send_dir,
 			'req_%d_%d.json' % (os.getpid(), self.counter))
 		with open(path, 'w', encoding='utf-8') as f:
-			json.dump({'chat_id': chat_id, 'text': text}, f, ensure_ascii=False)
+			json.dump({
+				'plugin': plugin_name,
+				'chat_id': chat_id,
+				'text': text,
+			}, f, ensure_ascii=False)
 			f.write('\n')
+		self.write_log('[audit] %s: send chat=%s' % (plugin_name, chat_id))
+
+	# -- permission lookups --------------------------------------------------
+
+	def read_permissions(self):
+		path = os.path.join(self.state_dir, 'permissions.json')
+		try:
+			with open(path, 'r', encoding='utf-8') as f:
+				data = json.load(f)
+			if isinstance(data, dict):
+				self.permissions = {
+					str(name): normalize_permissions(value)
+					for name, value in data.items()
+				}
+		except Exception:
+			# Keep the previous grants during an atomic-write gap.
+			pass
+
+	def has_permission(self, plugin_name, permission):
+		return permission in self.permissions.get(plugin_name, ())
+
+	def granted_for(self, plugin_name):
+		return sorted(set(self.permissions.get(plugin_name, ())))
+
+	def declared_for(self, plugin_name):
+		record = self.files.get(plugin_name)
+		if record is not None:
+			meta = record.get('meta', {})
+			return meta.get('permissions', [])
+		return []
 
 	# -- event processing ---------------------------------------------------
 
@@ -265,34 +375,74 @@ class Host:
 				except OSError:
 					pass
 			text = event.get('text', '')
-			for trigger, reply in self.api.triggers.items():
-				if trigger in text:
-					self.api.send(event.get('chat_id'), reply)
+			trigger_matched = False
+			for name in sorted(self.loaded.keys()):
+				record = self.loaded[name]
+				api = record.get('api') if record.get('loaded') else None
+				if api is None or not api.triggers:
+					continue
+				if not api.has_permission('messages:send'):
+					continue
+				for trigger, reply in api.triggers.items():
+					if trigger in text:
+						try:
+							api.send(event.get('chat_id'), reply)
+						except Exception as exc:
+							self.write_log('[plugin trigger error] %s: %s' % (
+								name, exc))
+						trigger_matched = True
+						break
+				if trigger_matched:
 					break
-			if self.api.farm is not None:
-				self.api.send(
-					self.api.farm['chat_id'],
-					self.api.farm['reply'])
-			for handler in list(self.api.message_handlers):
+			farm_api = None
+			for name in sorted(self.loaded.keys()):
+				record = self.loaded[name]
+				api = record.get('api') if record.get('loaded') else None
+				if api is not None and api.farm is not None:
+					farm_api = api
+			if farm_api is not None:
 				try:
-					handler(event)
+					farm_api.send(
+						farm_api.farm['chat_id'],
+						farm_api.farm['reply'])
 				except Exception as exc:
-					self.write_log('[plugin handler error] %s' % exc)
+					self.write_log('[plugin farm error] %s: %s' % (
+						farm_api.plugin_name, exc))
+			for name in sorted(self.loaded.keys()):
+				record = self.loaded[name]
+				api = record.get('api') if record.get('loaded') else None
+				if api is None:
+					continue
+				payload = api.scrub_event(event)
+				for handler in list(api.message_handlers):
+					try:
+						handler(payload)
+					except Exception as exc:
+						self.write_log('[plugin handler error] %s: %s' % (
+							name, exc))
 		elif etype == 'item':
-			for handler in list(self.api.item_handlers):
-				try:
-					handler(event)
-				except Exception as exc:
-					self.write_log('[plugin handler error] %s' % exc)
+			for name in sorted(self.loaded.keys()):
+				record = self.loaded[name]
+				api = record.get('api') if record.get('loaded') else None
+				if api is None:
+					continue
+				payload = api.scrub_event(event)
+				for handler in list(api.item_handlers):
+					try:
+						handler(payload)
+					except Exception as exc:
+						self.write_log('[plugin handler error] %s: %s' % (
+							name, exc))
 
 	def handle_action(self, event):
 		plugin = event.get('plugin')
 		name = event.get('name')
 		record = self.loaded.get(plugin)
-		if not record or not record.get('loaded'):
+		api = record.get('api') if record and record.get('loaded') else None
+		if not api:
 			self.write_log('[action] plugin not loaded: %s' % plugin)
 			return
-		for command in record.get('commands', ()):
+		for command in api._commands:
 			if command['name'] == name:
 				try:
 					command['handler'](event)
@@ -319,6 +469,7 @@ class Host:
 	def scan_plugins(self):
 		"""Scan the plugins dir: load new .py, reload changed, unload removed."""
 		self.read_disabled()
+		self.read_permissions()
 		try:
 			names = sorted(os.listdir(self.plugins_dir))
 		except OSError:
@@ -364,6 +515,8 @@ class Host:
 			'loaded': False,
 			'error': '',
 			'commands': [],
+			'api': None,
+			'granted': self.granted_for(name),
 		}
 
 	def default_meta(self, name):
@@ -373,7 +526,7 @@ class Host:
 			'version': '',
 			'author': '',
 			'description': '',
-			'permissions': [],
+			'permissions': list(LEGACY_PERMISSIONS),
 		}
 
 	def extract_meta(self, source, name):
@@ -393,57 +546,41 @@ class Host:
 					for key in ('name', 'version', 'author', 'description'):
 						if raw.get(key):
 							meta[key] = str(raw.get(key))
-					perms = raw.get('permissions')
-					if isinstance(perms, (list, tuple)):
-						meta['permissions'] = [str(x) for x in perms]
+					if 'permissions' in raw:
+						meta['permissions'] = normalize_permissions(
+							raw.get('permissions'))
+					else:
+						# Legacy plugin without explicit permissions.
+						meta['permissions'] = list(LEGACY_PERMISSIONS)
 		except Exception:
 			pass
 		return meta
 
 	def unload_plugin(self, name):
-		record = self.loaded.pop(name, None)
-		if not record:
-			return
-		for handler in record['handlers']:
-			try:
-				if handler in self.api.message_handlers:
-					self.api.message_handlers.remove(handler)
-			except ValueError:
-				pass
-			try:
-				if handler in self.api.item_handlers:
-					self.api.item_handlers.remove(handler)
-			except ValueError:
-				pass
-		# drop this plugin's trigger keys if no other plugin declares them
-		for key in record.get('trig_keys', ()):
-			if not any(key in r.get('trig_keys', ()) for r in self.loaded.values()):
-				self.api.triggers.pop(key, None)
-		farm = record.get('farm')
-		if farm is not None and self.api.farm == farm:
-			self.api.farm = None
+		self.loaded.pop(name, None)
 
 	def load_or_reload(self, name):
 		path = os.path.join(self.plugins_dir, name)
 		source = self.read_source(name)
 		if source is None:
 			return
+		granted = self.granted_for(name)
 		record = self.loaded.get(name)
-		if record is not None and record['source'] == source:
+		if (
+			record is not None
+			and record.get('source') == source
+			and record.get('granted') == granted
+		):
 			return
 		if record is not None:
 			self.unload_plugin(name)
-		before_msg = set(self.api.message_handlers)
-		before_item = set(self.api.item_handlers)
-		before_cmds = list(self.api._commands)
-		prev_trig_keys = set(self.api.triggers.keys())
-		prev_farm = self.api.farm
 		meta = self.default_meta(name)
 		meta.update(self.extract_meta(source, name))
+		api = PluginAPI(self, name)
 		storage_path = os.path.join(
 			self.state_dir, 'storage', name[:-3] + '.json')
 		namespace = {
-			'vgx': self.api,
+			'vgx': api,
 			'storage': Storage(storage_path),
 			'__name__': name[:-3],
 			'__file__': path,
@@ -454,22 +591,14 @@ class Host:
 		except Exception as exc:
 			error = '%s: %s' % (type(exc).__name__, exc)
 			self.write_log('[plugin load error] %s: %s' % (path, error))
-		after_msg = set(self.api.message_handlers)
-		after_item = set(self.api.item_handlers)
-		new_handlers = [h for h in after_msg if h not in before_msg]
-		new_handlers += [h for h in after_item if h not in before_item]
-		new_cmds = [c for c in self.api._commands if c not in before_cmds]
-		new_trig_keys = [k for k in self.api.triggers if k not in prev_trig_keys]
-		farm = self.api.farm if self.api.farm != prev_farm else None
 		record = {
 			'source': source,
 			'meta': meta,
-			'handlers': new_handlers,
-			'commands': new_cmds,
-			'trig_keys': new_trig_keys,
-			'farm': farm,
+			'commands': list(api._commands) if not error else [],
 			'loaded': not error,
 			'error': error,
+			'api': api if not error else None,
+			'granted': granted,
 		}
 		self.loaded[name] = record
 		self.files[name] = record
@@ -484,18 +613,26 @@ class Host:
 			loaded = bool(record.get('loaded'))
 			commands = []
 			if loaded:
-				for command in record.get('commands', ()):
-					commands.append({
-						'name': command['name'],
-						'title': command['title'],
-					})
+				api = record.get('api')
+				if api is not None:
+					for command in api._commands:
+						commands.append({
+							'name': command['name'],
+							'title': command['title'],
+						})
+			declared = meta.get('permissions', [])
+			granted = [
+				perm for perm in declared
+				if self.has_permission(name, perm)
+			]
 			plugins.append({
 				'file': name,
 				'name': meta.get('name') or name[:-3],
 				'version': meta.get('version', ''),
 				'author': meta.get('author', ''),
 				'description': meta.get('description', ''),
-				'permissions': meta.get('permissions', []),
+				'permissions': declared,
+				'granted': granted,
 				'enabled': name not in self.disabled,
 				'loaded': loaded,
 				'error': record.get('error', ''),

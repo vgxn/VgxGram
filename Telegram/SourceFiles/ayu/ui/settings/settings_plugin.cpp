@@ -31,6 +31,10 @@ namespace {
 QString PluginStatusText(const Plugin::PluginInfo &info) {
 	if (!info.enabled) {
 		return QString("выключен");
+	} else if (!Plugin::MissingPermissions(
+			info.permissions,
+			info.grantedPermissions).isEmpty()) {
+		return QString("требует разрешения");
 	} else if (!info.error.isEmpty()) {
 		return QString("ошибка");
 	}
@@ -95,7 +99,9 @@ void BuildPlugins(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 		"PLUGIN = {name, version, author, description, permissions}, "
 		"подписываться на сообщения через vgx.on('message'), отвечать "
 		"через vgx.reply/vgx.send, хранить данные в storage и добавлять "
-		"кнопки-команды через vgx.command(). Изменения файлов "
+		"кнопки-команды через vgx.command(). Разрешения из манифеста "
+		"проверяются: без messages:read плагин не видит текст, без "
+		"messages:send не может отправлять. Изменения файлов "
 		"подхватываются без перезапуска.")));
 }
 
@@ -142,12 +148,62 @@ void BuildInstalled(SectionBuilder &builder) {
 		if (!info.error.isEmpty()) {
 			details.push_back(QString("Ошибка: ") + info.error);
 		}
-		if (!info.permissions.isEmpty()) {
-			details.push_back(
-				QString("Разрешения: ") + info.permissions.join(", "));
+		const auto missing = Plugin::MissingPermissions(
+			info.permissions,
+			info.grantedPermissions);
+		if (!missing.isEmpty()) {
+			details.push_back(QString(
+				"Не хватает разрешений: ") + missing.join(", "));
 		}
 		details.push_back(QString("Файл: ") + file);
 		builder.addDividerText(rpl::single(details.join('\n')));
+
+		if (!info.permissions.isEmpty()) {
+			builder.addSubsectionTitle(rpl::single(
+				QString("Разрешения плагина")));
+			for (const auto &perm : info.permissions) {
+				const auto granted = info.grantedPermissions.contains(perm);
+				const auto permButton = builder.addButton({
+					.id = u"vgx/pluginperm/"_q + file + u"/"_q + perm,
+					.title = rpl::single(
+						Plugin::PermissionTitle(perm)),
+					.st = &st::settingsButtonNoIcon,
+					.label = rpl::single(QString(
+						Plugin::PermissionDescription(perm)
+						+ (granted
+							? QString(" — разрешено")
+							: QString(" — запрещено")))),
+					.toggled = rpl::single(granted),
+				});
+				if (permButton) {
+					const auto current = std::make_shared<bool>(granted);
+					permButton->toggledValue(
+					) | rpl::filter([=](bool value) {
+						return value != *current;
+					}) | on_next([=](bool value) {
+						*current = value;
+						(void)Plugin::SetPermission(file, perm, value);
+						if (showOther) {
+							showOther(VgxPlugin::Id());
+						}
+					}, permButton->lifetime());
+				}
+			}
+			if (!missing.isEmpty()) {
+				builder.addButton({
+					.id = u"vgx/pluginallow/"_q + file,
+					.title = rpl::single(
+						QString("Разрешить все")),
+					.st = &st::settingsButtonNoIcon,
+					.onClick = [=] {
+						(void)Plugin::GrantAllPermissions(file);
+						if (showOther) {
+							showOther(VgxPlugin::Id());
+						}
+					},
+				});
+			}
+		}
 
 		for (const auto &command : info.commands) {
 			const auto name = command.name;
