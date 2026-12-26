@@ -11,15 +11,36 @@
 #include <QString>
 #include <QStringList>
 
+#include <utility>
 #include <vector>
 
 class HistoryItem;
+
+namespace Ui {
+class PopupMenu;
+} // namespace Ui
 
 namespace AyuFeatures::Plugin {
 
 struct Command {
 	QString name;
 	QString title;
+};
+
+struct MenuItem {
+	QString id;
+	QString scope;
+	QString title;
+};
+
+struct SettingField {
+	QString key;
+	QString type;
+	QString title;
+	QString description;
+	QString placeholder;
+	QString defaultValue;
+	std::vector<std::pair<QString, QString>> options;
 };
 
 struct PluginInfo {
@@ -34,6 +55,9 @@ struct PluginInfo {
 	bool enabled = true;
 	bool loaded = false;
 	std::vector<Command> commands;
+	std::vector<MenuItem> menus;
+	std::vector<SettingField> settings;
+	std::vector<std::pair<QString, QString>> settingValues;
 };
 
 struct CatalogEntry {
@@ -100,6 +124,22 @@ bool RemovePlugin(const QString &file);
 
 // Fires a UI command registered by the plugin through vgx.command().
 void TriggerCommand(const QString &file, const QString &command);
+
+// Adds menu items registered through vgx.menu() to the message context menu.
+// 
+void AddContextMenuItems(Ui::PopupMenu *menu, const HistoryItem *item);
+
+// Sends a setting value change to the Python host.
+void SetPluginSetting(
+	const QString &file,
+	const QString &key,
+	const QString &value);
+
+// Current value of a plugin setting from status.json.
+[[nodiscard]] QString SettingValue(
+	const PluginInfo &info,
+	const QString &key,
+	const QString &fallback = QString());
 
 void OpenPluginsFolder();
 void OpenHostLog();

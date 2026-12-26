@@ -110,16 +110,13 @@ void BuildCategories(SectionBuilder &builder) {
 		.targetSection = AyuGhost::Id(),
 		.icon = { &st::menuIconGroupReactions },
 	});
-	builder.addSectionButton({
+	if (const auto statuses = builder.addSectionButton({
 		.title = rpl::single(QString("Статусы")),
 		.targetSection = VgxFakeStatus::Id(),
 		.icon = { &st::menuIconChatBubble },
-	});
-	builder.addSectionButton({
-		.title = rpl::single(QString("Пузыри сообщений")),
-		.targetSection = VgxBubbles::Id(),
-		.icon = { &st::menuIconPalette },
-	});
+	})) {
+		AddBetaBadge(statuses);
+	}
 	builder.addSectionButton({
 		.title = rpl::single(QString("Прокси")),
 		.targetSection = VgxProxy::Id(),

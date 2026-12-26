@@ -7,6 +7,7 @@
 #include "api/api_common.h"
 #include "apiwrap.h"
 #include "base/debug_log.h"
+#include "boxes/abstract_box.h"
 #include "data/data_msg_id.h"
 #include "data/data_peer.h"
 #include "data/data_peer_id.h"
@@ -18,7 +19,14 @@
 #include "core/application.h"
 #include "core/version.h"
 #include "history/history_item.h"
+#include "styles/style_boxes.h"
+#include "styles/style_menu_icons.h"
+#include "styles/style_widgets.h"
+#include "ui/layers/generic_box.h"
+#include "ui/widgets/fields/input_field.h"
+#include "ui/widgets/popup_menu.h"
 #include "window/window_controller.h"
+#include "window/window_session_controller.h"
 
 #include <QCoreApplication>
 #include <QDesktopServices>
@@ -211,6 +219,17 @@ bool WritePermissionsObject(const QJsonObject &object) {
 	return result;
 }
 
+[[nodiscard]] QString JsonToSettingString(const QJsonValue &value) {
+	if (value.isBool()) {
+		return value.toBool() ? QStringLiteral("true") : QStringLiteral("false");
+	} else if (value.isString()) {
+		return value.toString();
+	} else if (value.isDouble()) {
+		return QString::number(value.toDouble(), 'g', 15);
+	}
+	return QString();
+}
+
 void EnsurePluginsDir() {
 	const auto dir = PluginsDir();
 	if (QFileInfo::exists(dir)) {
@@ -308,10 +327,135 @@ void SendRequest(uint64 chatId, const QString &text) {
 	}
 }
 
+void ShowToast(const QString &text) {
+	if (text.isEmpty()) {
+		return;
+	}
+	if (const auto window = Core::App().activeWindow()) {
+		window->showToast(text);
+	}
+}
+
+struct DialogField {
+	QString key;
+	QString title;
+	QString placeholder;
+	QString defaultValue;
+};
+
+void WriteDialogResponse(
+		const QString &plugin,
+		uint64 id,
+		bool canceled,
+		const std::vector<std::pair<QString, QString>> &values) {
+	EnsureDirs();
+	nlohmann::json j;
+	j["plugin"] = plugin.toStdString();
+	j["id"] = id;
+	j["canceled"] = canceled;
+	auto vals = nlohmann::json::object();
+	for (const auto &[key, value] : values) {
+		vals[key.toStdString()] = value.toStdString();
+	}
+	j["values"] = vals;
+	const auto path = SendDir()
+		+ QLatin1Char('/')
+		+ QStringLiteral("resp_%1_%2.json")
+			.arg(QCoreApplication::applicationPid())
+			.arg(id);
+	WriteFileAtomic(path, QString::fromStdString(j.dump()).toUtf8());
+}
+
+void ShowPluginDialog(
+		const QString &plugin,
+		uint64 id,
+		const QString &title,
+		const std::vector<DialogField> &fields) {
+	auto box = Box([=](not_null<Ui::GenericBox*> box) {
+		box->setTitle(rpl::single(title));
+		const auto inputs
+			= std::make_shared<std::vector<std::pair<QString, Ui::InputField*>>>();
+		for (const auto &field : fields) {
+			const auto placeholder = field.placeholder.isEmpty()
+				? field.title
+				: field.placeholder;
+			auto input = box->addRow(
+				object_ptr<Ui::InputField>(
+					box->verticalLayout(),
+					st::defaultInputField,
+					rpl::single(placeholder),
+					field.defaultValue));
+			inputs->push_back({ field.key, input });
+		}
+		box->addButton(rpl::single(QStringLiteral("Сохранить")), [=] {
+			auto values = std::vector<std::pair<QString, QString>>();
+			for (const auto &[key, input] : *inputs) {
+				values.push_back({ key, input->getLastText() });
+			}
+			WriteDialogResponse(plugin, id, false, values);
+			box->closeBox();
+		});
+		box->addButton(rpl::single(QStringLiteral("Отмена")), [=] {
+			WriteDialogResponse(plugin, id, true, {});
+			box->closeBox();
+		});
+		box->setFocusCallback([=] {
+			if (!inputs->empty()) {
+				inputs->front().second->setFocusFast();
+			}
+		});
+	});
+	Ui::show(std::move(box));
+}
+
+void HandleUiRequest(const QByteArray &data) {
+	try {
+		const auto j = nlohmann::json::parse(
+			QString::fromUtf8(data).trimmed().toStdString());
+		const auto kind = QString::fromStdString(j.value("type", std::string()));
+		if (kind == u"toast"_q) {
+			ShowToast(QString::fromStdString(j.value("text", std::string())));
+		} else if (kind == u"dialog"_q) {
+			const auto plugin = QString::fromStdString(
+				j.value("plugin", std::string()));
+			const auto id = j.value("id", static_cast<uint64>(0));
+			const auto title = QString::fromStdString(
+				j.value("title", std::string()));
+			auto fields = std::vector<DialogField>();
+			if (j.contains("fields") && j["fields"].is_array()) {
+				for (const auto &raw : j["fields"]) {
+					auto field = DialogField();
+					field.key = QString::fromStdString(
+						raw.value("key", std::string()));
+					field.title = QString::fromStdString(
+						raw.value("title", std::string()));
+					field.placeholder = QString::fromStdString(
+						raw.value("placeholder", std::string()));
+					field.defaultValue = QString::fromStdString(
+						raw.value("default", std::string()));
+					if (!field.key.isEmpty()) {
+						fields.push_back(std::move(field));
+					}
+				}
+			}
+			ShowPluginDialog(plugin, id, title, fields);
+		}
+	} catch (...) {
+	}
+}
+
 void PollSendRequests() {
 	const auto dir = SendDir();
-	const auto list = QDir(dir).entryList(QStringList{"req_*.json"});
+	const auto list = QDir(dir).entryList(QDir::Files);
 	for (const auto &name : list) {
+		if (!name.endsWith(QStringLiteral(".json"))) {
+			continue;
+		}
+		const auto isSend = name.startsWith(QStringLiteral("req_"));
+		const auto isUi = name.startsWith(QStringLiteral("ui_"));
+		if (!isSend && !isUi) {
+			continue;
+		}
 		const auto path = dir + QLatin1Char('/') + name;
 		QFile file(path);
 		if (!file.open(QIODevice::ReadOnly)) {
@@ -319,11 +463,17 @@ void PollSendRequests() {
 		}
 		const auto data = file.readAll();
 		file.close();
+		if (isUi) {
+			HandleUiRequest(data);
+			QFile::remove(path);
+			continue;
+		}
 		try {
 			const auto jsonText = QString::fromUtf8(data).trimmed().toStdString();
 			const auto j = nlohmann::json::parse(jsonText);
 			const auto chatId = j.value("chat_id", static_cast<uint64>(0));
-			const auto text = j.value("text", QString());
+			const auto text = QString::fromStdString(
+				j.value("text", std::string()));
 			SendRequest(chatId, text);
 			QFile::remove(path);
 		} catch (...) {
@@ -517,6 +667,63 @@ std::vector<PluginInfo> Installed() {
 					if (!command.name.isEmpty()) {
 						info.commands.push_back(std::move(command));
 					}
+				}
+				for (const auto &menu : object.value(u"menus"_q).toArray()) {
+					const auto menuObject = menu.toObject();
+					auto entry = MenuItem();
+					entry.id = menuObject.value(u"id"_q).toString();
+					entry.scope = menuObject.value(u"scope"_q).toString();
+					entry.title = menuObject.value(u"title"_q).toString();
+					if (entry.title.isEmpty()) {
+						entry.title = entry.id;
+					}
+					if (!entry.id.isEmpty()) {
+						info.menus.push_back(std::move(entry));
+					}
+				}
+				for (const auto &setting : object.value(u"settings"_q).toArray()) {
+					const auto settingObject = setting.toObject();
+					auto field = SettingField();
+					field.key = settingObject.value(u"key"_q).toString();
+					field.type = settingObject.value(u"type"_q).toString();
+					field.title = settingObject.value(u"title"_q).toString();
+					field.description
+						= settingObject.value(u"description"_q).toString();
+					field.placeholder
+						= settingObject.value(u"placeholder"_q).toString();
+					field.defaultValue = JsonToSettingString(
+						settingObject.value(u"default"_q));
+					for (const auto &option : settingObject
+							.value(u"options"_q)
+							.toArray()) {
+						const auto optionObject = option.toObject();
+						auto value = optionObject.value(u"value"_q).toString();
+						if (value.isEmpty()) {
+							value = optionObject.value(u"title"_q).toString();
+						}
+						auto title = optionObject.value(u"title"_q).toString();
+						if (title.isEmpty()) {
+							title = value;
+						}
+						if (!value.isEmpty()) {
+							field.options.push_back({ value, title });
+						}
+					}
+					if (!field.key.isEmpty()) {
+						if (field.title.isEmpty()) {
+							field.title = field.key;
+						}
+						info.settings.push_back(std::move(field));
+					}
+				}
+				const auto valuesObject
+					= object.value(u"setting_values"_q).toObject();
+				for (auto it = valuesObject.begin();
+					it != valuesObject.end();
+					++it) {
+					info.settingValues.push_back({
+						it.key(),
+						JsonToSettingString(it.value()) });
 				}
 				seen.insert(name);
 				result.push_back(std::move(info));
@@ -854,17 +1061,11 @@ void OpenHostLog() {
 	QDesktopServices::openUrl(QUrl::fromLocalFile(HostLogPath()));
 }
 
-void NotifyItem(const HistoryItem *item) {
-	if (!item) {
-		return;
-	}
-	const auto history = item->history();
-	const auto peer = history->peer;
+namespace {
+
+nlohmann::json BuildItemJson(const HistoryItem *item, const QString &type) {
+	const auto peer = item->history()->peer;
 	const auto text = item->originalText().text;
-	const auto isChannel = peer->isChannel();
-	const auto type = text.isEmpty()
-		? QStringLiteral("item")
-		: QStringLiteral("message");
 	const auto from = item->from();
 	const auto chatType = peer->isUser()
 		? QStringLiteral("private")
@@ -879,7 +1080,7 @@ void NotifyItem(const HistoryItem *item) {
 	j["text"] = text;
 	j["item_id"] = item->id.bare;
 	j["message_id"] = item->id.bare;
-	j["is_channel"] = isChannel;
+	j["is_channel"] = peer->isChannel();
 	j["chat_type"] = chatType.toStdString();
 	j["from_id"] = from->id.value;
 	j["from_name"] = from->name().toStdString();
@@ -889,7 +1090,96 @@ void NotifyItem(const HistoryItem *item) {
 	if (const auto replyTo = item->replyToId()) {
 		j["reply_to"] = replyTo.bare;
 	}
-	WriteEvent(QString::fromStdString(j.dump()));
+	return j;
+}
+
+} // namespace
+
+void NotifyItem(const HistoryItem *item) {
+	if (!item) {
+		return;
+	}
+	const auto type = item->originalText().text.isEmpty()
+		? QStringLiteral("item")
+		: QStringLiteral("message");
+	WriteEvent(QString::fromStdString(BuildItemJson(item, type).dump()));
+}
+
+QString SettingValue(
+		const PluginInfo &info,
+		const QString &key,
+		const QString &fallback) {
+	for (const auto &[name, value] : info.settingValues) {
+		if (name == key) {
+			return value;
+		}
+	}
+	return fallback;
+}
+
+void SetPluginSetting(
+		const QString &file,
+		const QString &key,
+		const QString &value) {
+	if (!IsSafePluginFile(file) || key.isEmpty()) {
+		return;
+	}
+	EnsureDirs();
+	nlohmann::json j;
+	j["plugin"] = file.toStdString();
+	j["key"] = key.toStdString();
+	j["value"] = value.toStdString();
+	const auto name = QStringLiteral("setting_%1_%2.json")
+		.arg(QCoreApplication::applicationPid())
+		.arg(S().eventCounter.fetch_add(1));
+	(void)WriteFileAtomic(
+		SendDir() + QLatin1Char('/') + name,
+		QString::fromStdString(j.dump()).toUtf8());
+}
+
+void AddContextMenuItems(Ui::PopupMenu *menu, const HistoryItem *item) {
+	if (!menu || !item || !item->isRegular()) {
+		return;
+	}
+	auto entries = std::vector<std::pair<QString, MenuItem>>();
+	for (const auto &info : Installed()) {
+		if (!info.enabled || !info.loaded) {
+			continue;
+		}
+		if (!info.permissions.contains(u"ui"_q)
+			|| !info.grantedPermissions.contains(u"ui"_q)) {
+			continue;
+		}
+		for (const auto &entry : info.menus) {
+			if (entry.scope.isEmpty() || entry.scope == u"message"_q) {
+				entries.push_back({ info.file, entry });
+			}
+		}
+	}
+	if (entries.empty()) {
+		return;
+	}
+	const auto session = &item->history()->session();
+	const auto itemId = item->fullId();
+	auto submenu = std::make_unique<Ui::PopupMenu>(
+		menu->parentWidget(),
+		menu->st());
+	for (const auto &[file, entry] : entries) {
+		const auto pluginFile = file;
+		const auto menuId = entry.id;
+		submenu->addAction(entry.title, [=] {
+			if (const auto current = session->data().message(itemId)) {
+				auto j = BuildItemJson(current, u"menu"_q);
+				j["plugin"] = pluginFile.toStdString();
+				j["item"] = menuId.toStdString();
+				WriteEvent(QString::fromStdString(j.dump()));
+			}
+		});
+	}
+	menu->addAction(
+		u"Плагины"_q,
+		std::move(submenu),
+		&st::menuIconGroupReactions);
 }
 
 void Init() {

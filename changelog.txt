@@ -1,3 +1,13 @@
+VgxGram Desktop 4.4.6 (27.12.26)
+
+- Message bubble styles: TikTok-style bubbles for outgoing messages with style switcher in the message context menu
+- Plugin permissions: messages, chats, network, files, clipboard and UI scopes with request and revoke controls
+- Richer plugin events: message id, chat type, sender, reply and media info; per-plugin API isolation
+- Plugins, Statuses and Message Bubbles marked as Beta
+- Plugin host fixes: runtime state directory and UTF-8 message writing
+
+Windows x64 portable build. License: GNU GPL v3.0.
+
 VgxGram Desktop 4.4.5 (26.12.26)
 
 - Python plugins: install/remove, catalog and hot reload

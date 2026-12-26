@@ -8,8 +8,13 @@
 #   PLUGIN = {
 #       "name": "...", "version": "1.0", "author": "...",
 #       "description": "...", "permissions": ["messages:read", "messages:send"],
+#       "settings": [{"key": "mode", "type": "select", "title": "...", ...}],
 #   }
-#   vgx.on('message' | 'item', handler)
+#   vgx.on('message' | 'item' | 'settings', handler)
+#   vgx.menu(title, handler)           # message context menu item (needs ui)
+#   vgx.dialog(title, fields, handler) # input dialog (needs ui)
+#   vgx.toast(text)                    # toast notification (needs ui)
+#   vgx.setting(key, default=None)     # current plugin setting value
 #   vgx.command(name, title)(handler)  /  vgx.command(name, title, handler)
 #   vgx.triggers = {'trigger': 'reply'}
 #   vgx.farm = {'chat_id': ..., 'reply': '...'}
@@ -30,7 +35,7 @@ import time
 import traceback
 
 
-API_VERSION = 3
+API_VERSION = 4
 
 LEGACY_PERMISSIONS = ['messages:read', 'messages:send']
 
@@ -50,6 +55,8 @@ KNOWN_PERMISSIONS = (
 	'ui',
 )
 
+SETTING_TYPES = ('toggle', 'text', 'number', 'color', 'select')
+
 
 def normalize_permissions(values):
 	result = []
@@ -63,6 +70,90 @@ def normalize_permissions(values):
 		for perm in expanded:
 			if perm not in result:
 				result.append(perm)
+	return result
+
+
+def normalize_settings_schema(values):
+	result = []
+	if not isinstance(values, (list, tuple)):
+		return result
+	for raw in values:
+		if not isinstance(raw, dict):
+			continue
+		key = str(raw.get('key') or '').strip()
+		if not key:
+			continue
+		ftype = str(raw.get('type') or 'text').strip().lower()
+		if ftype not in SETTING_TYPES:
+			ftype = 'text'
+		default = raw.get('default')
+		if default is None:
+			default = True if ftype == 'toggle' else ''
+		field = {
+			'key': key,
+			'type': ftype,
+			'title': str(raw.get('title') or key),
+			'description': str(raw.get('description') or ''),
+			'placeholder': str(raw.get('placeholder') or ''),
+			'default': default,
+		}
+		if ftype == 'select':
+			options = []
+			for opt in (raw.get('options') or []):
+				if isinstance(opt, dict):
+					value = str(opt.get('value', opt.get('title', '')))
+					title = str(opt.get('title', opt.get('value', '')))
+					options.append({'value': value, 'title': title})
+				else:
+					options.append({'value': str(opt), 'title': str(opt)})
+			field['options'] = options
+		result.append(field)
+	return result
+
+
+def coerce_setting(field, value):
+	ftype = field.get('type', 'text')
+	if ftype == 'toggle':
+		if isinstance(value, bool):
+			return value
+		if isinstance(value, (int, float)):
+			return bool(value)
+		return str(value).strip().lower() in ('1', 'true', 'yes', 'on', 'да')
+	if ftype == 'number':
+		try:
+			number = float(value)
+			return int(number) if number.is_integer() else number
+		except Exception:
+			try:
+				return float(field.get('default', 0))
+			except Exception:
+				return 0
+	if value is None:
+		return ''
+	return str(value)
+
+
+def normalize_dialog_fields(fields):
+	result = []
+	if not isinstance(fields, (list, tuple)):
+		return result
+	for index, raw in enumerate(fields):
+		if isinstance(raw, dict):
+			key = str(raw.get('key') or ('field%d' % (index + 1)))
+			result.append({
+				'key': key,
+				'title': str(raw.get('title') or key),
+				'placeholder': str(raw.get('placeholder') or ''),
+				'default': '' if raw.get('default') is None else str(raw.get('default')),
+			})
+		else:
+			title = str(raw)
+			result.append({
+				'key': 'field%d' % (index + 1),
+				'title': title,
+				'placeholder': title,
+				'default': '',
+			})
 	return result
 
 
@@ -152,7 +243,9 @@ class PluginAPI:
 		self.plugin_name = plugin_name
 		self.message_handlers = []
 		self.item_handlers = []
+		self._settings_handlers = []
 		self._commands = []
+		self._menus = []
 		self._triggers = {}
 		self._farm = None
 
@@ -171,6 +264,14 @@ class PluginAPI:
 			perm for perm in self.host.declared_for(self.plugin_name)
 			if self.has_permission(perm)
 		]
+
+	@property
+	def settings(self):
+		return list(self.host.settings_schema(self.plugin_name))
+
+	def setting(self, key, default=None):
+		values = self.host.effective_settings(self.plugin_name)
+		return values.get(str(key), default)
 
 	@property
 	def triggers(self):
@@ -214,9 +315,74 @@ class PluginAPI:
 		elif event == 'item':
 			if handler not in self.item_handlers:
 				self.item_handlers.append(handler)
+		elif event == 'settings':
+			if handler not in self._settings_handlers:
+				self._settings_handlers.append(handler)
 		else:
 			raise ValueError('unknown event: %s' % event)
 		return handler
+
+	def menu(self, title, handler=None, scope='message'):
+		"""Add an item to the message context menu (needs the `ui` permission).
+
+		@vgx.menu('Перевести')
+		def translate(event): ...
+
+		or: vgx.menu('Перевести', translate)
+		"""
+		if callable(title):
+			handler = title
+			title = getattr(handler, '__name__', 'menu')
+
+		def register(fn):
+			self.require('ui')
+			item_id = 'menu_%d' % (len(self._menus) + 1)
+			self._menus.append({
+				'id': item_id,
+				'scope': str(scope),
+				'title': str(title),
+				'handler': fn,
+			})
+			return fn
+
+		if handler is not None:
+			return register(handler)
+		return register
+
+	def dialog(self, title, fields=None, handler=None):
+		"""Show an input dialog and call `handler(values)` with field values.
+
+		`values` is a dict keyed by field keys, or None if the dialog was
+		canceled. Needs the `ui` permission. Can also be used as a decorator.
+		"""
+		normalized = normalize_dialog_fields(fields)
+
+		def show(fn):
+			self.require('ui')
+			self.host.request_dialog(
+				self.plugin_name,
+				str(title),
+				normalized,
+				fn)
+			return fn
+
+		if handler is not None:
+			return show(handler)
+		return show
+
+	def toast(self, text):
+		"""Show a toast notification in the client (needs the `ui` permission)."""
+		self.require('ui')
+		self.host.write_ui_request({
+			'type': 'toast',
+			'plugin': self.plugin_name,
+			'text': str(text),
+		})
+
+	def notify(self, title, text=None):
+		"""Alias for toast(): joins title and text into one notification."""
+		message = str(title) if text is None else '%s\n%s' % (title, text)
+		self.toast(message)
 
 	def command(self, name, title=None, handler=None):
 		"""Register a command shown as a button in the plugin settings.
@@ -254,7 +420,7 @@ class PluginAPI:
 		"""Hide text and sender data from plugins without messages:read."""
 		if self.has_permission('messages:read'):
 			return event
-		allowed = ('type', 'chat_id', 'item_id', 'is_channel')
+		allowed = ('type', 'chat_id', 'item_id', 'message_id', 'is_channel')
 		result = {key: event[key] for key in allowed if key in event}
 		result['text'] = ''
 		return result
@@ -277,6 +443,8 @@ class Host:
 		self.state_dir = state_dir or os.path.dirname(plugins_dir)
 		self.seen_events = set()
 		self.counter = 0
+		self.dialog_counter = 0
+		self.pending_dialogs = {}
 		self.loaded = {}
 		self.files = {}
 		self.disabled = set()
@@ -304,6 +472,32 @@ class Host:
 			}, f, ensure_ascii=False)
 			f.write('\n')
 		self.write_log('[audit] %s: send chat=%s' % (plugin_name, chat_id))
+
+	def write_ui_request(self, payload):
+		self.counter += 1
+		path = os.path.join(
+			self.send_dir,
+			'ui_%d_%d.json' % (os.getpid(), self.counter))
+		try:
+			os.makedirs(self.send_dir, exist_ok=True)
+			tmp = path + '.tmp'
+			with open(tmp, 'w', encoding='utf-8') as f:
+				json.dump(payload, f, ensure_ascii=False)
+			os.replace(tmp, path)
+		except OSError as exc:
+			self.write_log('[host error] ui request: %s' % exc)
+
+	def request_dialog(self, plugin_name, title, fields, callback):
+		self.dialog_counter += 1
+		dialog_id = self.dialog_counter
+		self.pending_dialogs[(plugin_name, dialog_id)] = callback
+		self.write_ui_request({
+			'type': 'dialog',
+			'plugin': plugin_name,
+			'id': dialog_id,
+			'title': title,
+			'fields': fields,
+		})
 
 	# -- permission lookups --------------------------------------------------
 
@@ -333,6 +527,137 @@ class Host:
 			meta = record.get('meta', {})
 			return meta.get('permissions', [])
 		return []
+
+	# -- plugin settings -----------------------------------------------------
+
+	def settings_path(self, plugin_name):
+		stem = plugin_name[:-3] if plugin_name.endswith('.py') else plugin_name
+		return os.path.join(self.state_dir, 'settings', stem + '.json')
+
+	def settings_schema(self, plugin_name):
+		record = self.files.get(plugin_name)
+		if record is None:
+			record = self.loaded.get(plugin_name)
+		if record is None:
+			return []
+		return record.get('meta', {}).get('settings', [])
+
+	def read_setting_file(self, plugin_name):
+		try:
+			with open(self.settings_path(plugin_name), 'r', encoding='utf-8') as f:
+				data = json.load(f)
+			if isinstance(data, dict):
+				return data
+		except Exception:
+			pass
+		return {}
+
+	def effective_settings(self, plugin_name):
+		schema = self.settings_schema(plugin_name)
+		stored = self.read_setting_file(plugin_name)
+		result = {}
+		for field in schema:
+			key = field.get('key')
+			if not key:
+				continue
+			if key in stored:
+				result[key] = coerce_setting(field, stored[key])
+			else:
+				result[key] = coerce_setting(field, field.get('default'))
+		for key, value in stored.items():
+			if key not in result:
+				result[key] = value
+		return result
+
+	def save_setting(self, plugin_name, key, value):
+		schema = self.settings_schema(plugin_name)
+		field = None
+		for item in schema:
+			if item.get('key') == key:
+				field = item
+				break
+		if field is None:
+			self.write_log('[settings] %s: unknown key %s' % (plugin_name, key))
+			return False
+		coerced = coerce_setting(field, value)
+		stored = self.read_setting_file(plugin_name)
+		stored[key] = coerced
+		path = self.settings_path(plugin_name)
+		try:
+			os.makedirs(os.path.dirname(path), exist_ok=True)
+			tmp = path + '.tmp'
+			with open(tmp, 'w', encoding='utf-8') as f:
+				json.dump(stored, f, ensure_ascii=False, indent=2)
+			os.replace(tmp, path)
+		except OSError as exc:
+			self.write_log('[settings] %s: save failed: %s' % (plugin_name, exc))
+			return False
+		record = self.loaded.get(plugin_name)
+		api = record.get('api') if record and record.get('loaded') else None
+		if api is not None:
+			payload = {
+				'type': 'settings',
+				'key': key,
+				'value': coerced,
+				'values': self.effective_settings(plugin_name),
+			}
+			for handler in list(api._settings_handlers):
+				try:
+					handler(payload)
+				except Exception as exc:
+					self.write_log('[plugin settings error] %s/%s: %s' % (
+						plugin_name, key, exc))
+		return True
+
+	def scan_setting_requests(self):
+		try:
+			names = os.listdir(self.send_dir)
+		except OSError:
+			return
+		for name in sorted(names):
+			if not (name.startswith('setting_') and name.endswith('.json')):
+				continue
+			path = os.path.join(self.send_dir, name)
+			try:
+				with open(path, 'r', encoding='utf-8') as f:
+					data = json.load(f)
+			except Exception:
+				self._remove_event(path)
+				continue
+			self._remove_event(path)
+			self.save_setting(
+				str(data.get('plugin') or ''),
+				str(data.get('key') or ''),
+				data.get('value'))
+
+	def scan_ui_responses(self):
+		try:
+			names = os.listdir(self.send_dir)
+		except OSError:
+			return
+		for name in sorted(names):
+			if not (name.startswith('resp_') and name.endswith('.json')):
+				continue
+			path = os.path.join(self.send_dir, name)
+			try:
+				with open(path, 'r', encoding='utf-8') as f:
+					data = json.load(f)
+			except Exception:
+				self._remove_event(path)
+				continue
+			self._remove_event(path)
+			plugin = data.get('plugin')
+			dialog_id = data.get('id')
+			callback = self.pending_dialogs.pop((plugin, dialog_id), None)
+			if callback is None:
+				continue
+			payload = None if data.get('canceled') else dict(
+				data.get('values') or {})
+			try:
+				callback(payload)
+			except Exception as exc:
+				self.write_log('[plugin dialog error] %s/%s: %s' % (
+					plugin, dialog_id, exc))
 
 	# -- event processing ---------------------------------------------------
 
@@ -366,6 +691,9 @@ class Host:
 		etype = event.get('type')
 		if etype == 'action':
 			self.handle_action(event)
+			return
+		if etype == 'menu':
+			self.handle_menu(event)
 			return
 		if etype == 'message':
 			if event.get('is_channel') and self.channel_log:
@@ -452,6 +780,26 @@ class Host:
 				return
 		self.write_log('[action] unknown command: %s/%s' % (plugin, name))
 
+	def handle_menu(self, event):
+		plugin = event.get('plugin')
+		item_id = event.get('item')
+		record = self.loaded.get(plugin)
+		api = record.get('api') if record and record.get('loaded') else None
+		if not api:
+			self.write_log('[menu] plugin not loaded: %s' % plugin)
+			return
+		for item in api._menus:
+			if item['id'] == item_id:
+				payload = api.scrub_event(event)
+				payload['type'] = 'menu'
+				try:
+					item['handler'](payload)
+				except Exception as exc:
+					self.write_log('[plugin menu error] %s/%s: %s' % (
+						plugin, item_id, exc))
+				return
+		self.write_log('[menu] unknown item: %s/%s' % (plugin, item_id))
+
 	# -- plugin loading with hot reload ------------------------------------
 
 	def read_disabled(self):
@@ -527,6 +875,7 @@ class Host:
 			'author': '',
 			'description': '',
 			'permissions': list(LEGACY_PERMISSIONS),
+			'settings': [],
 		}
 
 	def extract_meta(self, source, name):
@@ -552,6 +901,11 @@ class Host:
 					else:
 						# Legacy plugin without explicit permissions.
 						meta['permissions'] = list(LEGACY_PERMISSIONS)
+					if 'settings' in raw:
+						meta['settings'] = normalize_settings_schema(
+							raw.get('settings'))
+					else:
+						meta['settings'] = []
 		except Exception:
 			pass
 		return meta
@@ -612,6 +966,7 @@ class Host:
 			meta = record.get('meta', {})
 			loaded = bool(record.get('loaded'))
 			commands = []
+			menus = []
 			if loaded:
 				api = record.get('api')
 				if api is not None:
@@ -619,6 +974,12 @@ class Host:
 						commands.append({
 							'name': command['name'],
 							'title': command['title'],
+						})
+					for item in api._menus:
+						menus.append({
+							'id': item['id'],
+							'scope': item['scope'],
+							'title': item['title'],
 						})
 			declared = meta.get('permissions', [])
 			granted = [
@@ -637,6 +998,9 @@ class Host:
 				'loaded': loaded,
 				'error': record.get('error', ''),
 				'commands': commands,
+				'menus': menus,
+				'settings': meta.get('settings', []),
+				'setting_values': self.effective_settings(name),
 			})
 		return {
 			'api': API_VERSION,
@@ -684,6 +1048,8 @@ def main():
 		try:
 			host.scan_plugins()
 			host.scan_events()
+			host.scan_setting_requests()
+			host.scan_ui_responses()
 		except Exception:
 			host.write_log('[host loop error] %s' % traceback.format_exc())
 		time.sleep(0.2)

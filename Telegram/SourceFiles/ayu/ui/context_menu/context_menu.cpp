@@ -39,12 +39,18 @@
 #include "main/main_session.h"
 #include "main/session/send_as_peers.h"
 #include "styles/style_ayu_icons.h"
+#include "styles/style_ayu_styles.h"
 #include "styles/style_layers.h"
 #include "styles/style_media_player.h"
 #include "styles/style_menu_icons.h"
+#include "styles/style_settings.h"
 #include "ui/boxes/confirm_box.h"
+#include "ui/painter.h"
+#include "ui/widgets/labels.h"
+#include "ui/widgets/menu/menu_action.h"
 #include "ui/widgets/popup_menu.h"
 #include "ui/widgets/menu/menu_add_action_callback_factory.h"
+#include "ui/wrap/padding_wrap.h"
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
 
@@ -787,7 +793,7 @@ void AddMessageDetailsAction(not_null<Ui::PopupMenu*> menu, HistoryItem *item) {
 }
 
 void AddBubbleStyleAction(not_null<Ui::PopupMenu*> menu, HistoryItem *item) {
-	if (!item || !item->isRegular() || !item->out()) {
+	if (!item || !item->isRegular()) {
 		return;
 	}
 	static const auto kStyles = std::array{
@@ -813,10 +819,47 @@ void AddBubbleStyleAction(not_null<Ui::PopupMenu*> menu, HistoryItem *item) {
 			},
 			(style == current) ? &st::mediaPlayerMenuCheck : nullptr);
 	}
-	menu->addAction(
+	const auto action = menu->addAction(
 		u"Стиль пузыря"_q,
 		std::move(submenu),
 		&st::menuIconPalette);
+	if (const auto raw = menu->menu()->itemForAction(action)) {
+		const auto item = static_cast<Ui::Menu::Action*>(raw);
+		auto badge = Ui::CreateChild<Ui::PaddingWrap<Ui::FlatLabel>>(
+			item,
+			object_ptr<Ui::FlatLabel>(
+				item,
+				rpl::single(QString("BETA")),
+				st::settingsPremiumNewBadge),
+			st::ayuBetaBadgePadding);
+		badge->show();
+		badge->setAttribute(Qt::WA_TransparentForMouseEvents);
+		badge->paintRequest(
+		) | rpl::on_next([=] {
+			auto p = QPainter(badge);
+			auto hq = PainterHighQualityEnabler(p);
+			p.setPen(Qt::NoPen);
+			p.setBrush(st::windowBgActive);
+			const auto r = st::ayuBetaBadgePadding.left();
+			p.drawRoundedRect(badge->rect(), r, r);
+		}, badge->lifetime());
+
+		const auto &mst = item->st();
+		item->setMinWidth(
+			item->minWidth()
+				+ badge->width()
+				+ 10);
+		item->sizeValue(
+		) | rpl::on_next([=](QSize size) {
+			badge->moveToLeft(
+				size.width()
+					- mst.itemRightSkip
+					- mst.arrow.width()
+					- badge->width()
+					- 4,
+				(size.height() - badge->height()) / 2);
+		}, badge->lifetime());
+	}
 }
 
 void AddRepeatMessageAction(not_null<Ui::PopupMenu*> menu, HistoryItem *item, HistoryView::Context context) {

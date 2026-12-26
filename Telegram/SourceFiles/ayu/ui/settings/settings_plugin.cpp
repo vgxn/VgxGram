@@ -6,6 +6,7 @@
 
 #include "ayu/ayu_settings.h"
 #include "ayu/features/plugin/plugin.h"
+#include "ayu/ui/boxes/edit_mark_box.h"
 #include "ayu/ui/settings/ayu_builder.h"
 #include "ayu/ui/settings/settings_main.h"
 #include "base/weak_ptr.h"
@@ -96,16 +97,19 @@ void BuildPlugins(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 
 	builder.addDividerText(rpl::single(QString(
 		"Плагин — это .py-файл в папке плагинов. Он может декларировать "
-		"PLUGIN = {name, version, author, description, permissions}, "
+		"PLUGIN = {name, version, author, description, permissions, settings}, "
 		"подписываться на сообщения через vgx.on('message'), отвечать "
-		"через vgx.reply/vgx.send, хранить данные в storage и добавлять "
-		"кнопки-команды через vgx.command(). Разрешения из манифеста "
-		"проверяются: без messages:read плагин не видит текст, без "
-		"messages:send не может отправлять. Изменения файлов "
+		"через vgx.reply/vgx.send, хранить данные в storage, добавлять "
+		"кнопки-команды через vgx.command(), пункты меню сообщения через "
+		"vgx.menu(), диалоги ввода через vgx.dialog() и тосты через "
+		"vgx.toast(), а также описывать свои настройки полем settings. "
+		"Разрешения из манифеста проверяются: без messages:read плагин "
+		"не видит текст, без messages:send не может отправлять, без ui "
+		"не может добавлять меню, диалоги и тосты. Изменения файлов "
 		"подхватываются без перезапуска.")));
 }
 
-void BuildInstalled(SectionBuilder &builder) {
+void BuildInstalled(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 	const auto controller = builder.controller();
 	const auto showOther = builder.showOther();
 	const auto list = Plugin::Installed();
@@ -205,6 +209,108 @@ void BuildInstalled(SectionBuilder &builder) {
 			}
 		}
 
+		if (!info.settings.empty()) {
+			builder.addSubsectionTitle(rpl::single(
+				QString("Настройки плагина")));
+			for (const auto &field : info.settings) {
+				const auto key = field.key;
+				const auto current = Plugin::SettingValue(
+					info,
+					key,
+					field.defaultValue);
+				if (field.type == u"toggle"_q) {
+					const auto enabledValue = (current == u"true"_q
+						|| current == u"1"_q);
+					const auto toggle = builder.addButton({
+						.id = u"vgx/pluginsetting/"_q + file + u"/"_q + key,
+						.title = rpl::single(field.title),
+						.st = &st::settingsButtonNoIcon,
+						.label = rpl::single(field.description),
+						.toggled = rpl::single(enabledValue),
+					});
+					if (toggle) {
+						const auto state
+							= std::make_shared<bool>(enabledValue);
+						toggle->toggledValue(
+						) | rpl::filter([=](bool value) {
+							return value != *state;
+						}) | on_next([=](bool value) {
+							*state = value;
+							Plugin::SetPluginSetting(
+								file,
+								key,
+								value
+									? u"true"_q
+									: u"false"_q);
+						}, toggle->lifetime());
+					}
+				} else if (field.type == u"select"_q
+					&& !field.options.empty()) {
+					auto titles = std::vector<QString>();
+					auto values = std::vector<QString>();
+					auto initial = 0;
+					for (auto i = 0; i != int(field.options.size()); ++i) {
+						titles.push_back(field.options[i].second);
+						values.push_back(field.options[i].first);
+						if (field.options[i].first == current) {
+							initial = i;
+						}
+					}
+					ayu.addChooseButton({
+						.id = u"vgx/pluginsetting/"_q
+							+ file
+							+ u"/"_q
+							+ key,
+						.title = rpl::single(field.title),
+						.boxTitle = rpl::single(field.title),
+						.initialSelection = initial,
+						.options = titles,
+						.setter = [=](int index) {
+							if (index >= 0
+								&& index < int(values.size())) {
+								Plugin::SetPluginSetting(
+									file,
+									key,
+									values[index]);
+							}
+						},
+					});
+					if (!field.description.isEmpty()) {
+						builder.addDividerText(
+							rpl::single(field.description));
+					}
+				} else {
+					builder.addButton({
+						.id = u"vgx/pluginsetting/"_q
+							+ file
+							+ u"/"_q
+							+ key,
+						.title = rpl::single(field.title),
+						.st = &st::settingsButtonNoIcon,
+						.label = rpl::single(current.isEmpty()
+							? field.description
+							: current),
+						.onClick = [=] {
+							auto box = Box<EditMarkBox>(
+								rpl::single(field.title),
+								current,
+								field.defaultValue,
+								[=](const QString &value) {
+									Plugin::SetPluginSetting(
+										file,
+										key,
+										value);
+									if (showOther) {
+										showOther(VgxPlugin::Id());
+									}
+								});
+							Ui::show(std::move(box));
+						},
+					});
+				}
+			}
+		}
+
 		for (const auto &command : info.commands) {
 			const auto name = command.name;
 			const auto commandTitle = command.title;
@@ -245,7 +351,7 @@ const auto kMeta = BuildHelper({
 	builder.addSkip();
 	BuildPlugins(builder, ayu);
 	builder.addSkip();
-	BuildInstalled(builder);
+	BuildInstalled(builder, ayu);
 	builder.addSkip();
 });
 

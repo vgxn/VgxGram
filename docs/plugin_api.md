@@ -36,7 +36,7 @@ PLUGIN = {
 | `network` | доступ в интернет (зарезервировано) | — |
 | `files:plugin` | чтение/запись своих файлов (зарезервировано) | — |
 | `clipboard` | буфер обмена (зарезервировано) | — |
-| `ui` | пункты меню, кнопки, панели (зарезервировано) | — |
+| `ui` | пункты меню сообщения, диалоги ввода и тосты (`vgx.menu`, `vgx.dialog`, `vgx.toast`) | вызов этих методов вызывает `PermissionError`, пункты меню не появляются |
 
 Старый алиас `messages` раскрывается в `messages:read` +
 `messages:send`, `chats` → `chats:read`, `files` → `files:plugin`.
@@ -127,6 +127,66 @@ def hello(event):
 
 Пишет строку в лог хоста (`--log`).
 
+### `vgx.menu(title, handler)` / декоратор (нужно разрешение `ui`)
+
+Добавляет пункт в подменю «Плагины» контекстного меню сообщения.
+Обработчик получает событие с полями сообщения (`message_id`, `chat_id`,
+`text`, `from_id`, `is_outgoing` и т.д. — с учётом `messages:read`):
+
+```python
+@vgx.menu("Ответить шаблоном")
+def answer(event):
+    vgx.send(event["chat_id"], vgx.setting("prefix", "Ответ: ") + event["text"])
+```
+
+### `vgx.dialog(title, fields, handler)` (нужно разрешение `ui`)
+
+Показывает диалог ввода в клиенте. Поля — список словарей
+`{key, title, placeholder, default}` (или просто строки). После нажатия
+«Сохранить» вызывается `handler(values)`, где `values` — словарь
+`{key: text}`; при отмене — `handler(None)`:
+
+```python
+@vgx.menu("Написать в чат")
+def ask(event):
+    chat_id = event["chat_id"]
+    def done(values):
+        if values and values.get("text"):
+            vgx.send(chat_id, values["text"])
+    vgx.dialog("Сообщение", [
+        {"key": "text", "title": "Текст", "placeholder": "Введите текст"},
+    ], done)
+```
+
+### `vgx.toast(text)` / `vgx.notify(title, text=None)` (нужно `ui`)
+
+Показывает всплывающее уведомление в клиенте.
+
+### Настройки плагина (`PLUGIN["settings"]`)
+
+Схема настроек описывается в манифесте (обычный литерал Python):
+
+```python
+PLUGIN = {
+    "name": "Мой плагин",
+    "permissions": ["ui", "messages:read", "messages:send"],
+    "settings": [
+        {"key": "enabled", "type": "toggle", "title": "Включить", "default": True},
+        {"key": "prefix", "type": "text", "title": "Приставка", "default": "Ответ: "},
+        {"key": "mode", "type": "select", "title": "Режим",
+         "options": [{"value": "append", "title": "Дополнить"}], "default": "append"},
+    ],
+}
+```
+
+Типы полей: `toggle`, `text`, `number`, `color`, `select`.
+Клиент рисует эти поля на странице плагина в настройках;
+значения сохраняются в `<state-dir>/settings/<имя_плагина>.json`.
+
+- `vgx.setting(key, default=None)` — текущее значение настройки;
+- `@vgx.on('settings')` — обработчик изменений, получает
+  `{type, key, value, values}`.
+
 ## 4. Холодная загрузка, горячий перезагрузка
 
 - Новый `.py` файл загружается автоматически.
@@ -140,7 +200,9 @@ def hello(event):
 - `is_channel == true` сообщения дописываются в канал-лог (опция
   `--channel-log`).
 - Хост пишет статус плагинов в `<state-dir>/status.json`
-  (имя, версия, команды и т.п.).
+  (имя, версия, команды, пункты меню, схема и значения настроек).
+- Аудит: каждая отправка и отмена разрешения пишутся в лог хоста с префиксом
+  `[audit]` / `[permission]`.
 
 ## 6. Пример
 
