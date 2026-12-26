@@ -754,6 +754,8 @@ private:
 
 	bool _dark = false;
 	int _paletteVersion = 0;
+	QByteArray _bubblePaletteBase;
+	mutable int _appliedBubbleStyle = -1;
 
 	rpl::event_stream<> _paletteChanged;
 

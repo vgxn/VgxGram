@@ -12,6 +12,7 @@
 #include "ayu/ui/ayu_logo.h"
 #include "ayu/ui/settings/settings_appearance.h"
 #include "ayu/ui/settings/settings_ayu.h"
+#include "ayu/ui/settings/settings_bubbles.h"
 #include "ayu/ui/settings/settings_chats.h"
 #include "ayu/ui/settings/settings_fake_status.h"
 #include "ayu/ui/settings/settings_filters.h"
@@ -110,6 +111,11 @@ void BuildCategories(SectionBuilder &builder) {
 		.title = rpl::single(QString("Статусы")),
 		.targetSection = VgxFakeStatus::Id(),
 		.icon = { &st::menuIconChatBubble },
+	});
+	builder.addSectionButton({
+		.title = rpl::single(QString("Пузыри сообщений")),
+		.targetSection = VgxBubbles::Id(),
+		.icon = { &st::menuIconPalette },
 	});
 	builder.addSectionButton({
 		.title = tr::ayu_CategoryFilters(),

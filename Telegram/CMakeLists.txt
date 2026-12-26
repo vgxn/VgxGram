@@ -163,8 +163,12 @@ set(ayugram_files
         ayu/ui/settings/settings_filters.h
         ayu/ui/settings/settings_fake_status.cpp
         ayu/ui/settings/settings_fake_status.h
+        ayu/ui/settings/settings_bubbles.cpp
+        ayu/ui/settings/settings_bubbles.h
         ayu/features/fake_status/fake_status.cpp
         ayu/features/fake_status/fake_status.h
+        ayu/features/bubbles/bubble_styles.cpp
+        ayu/features/bubbles/bubble_styles.h
         ayu/ui/settings/settings_main.cpp
         ayu/ui/settings/settings_main.h
         ayu/ui/settings/settings_other.cpp

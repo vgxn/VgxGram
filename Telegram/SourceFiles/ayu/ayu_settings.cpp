@@ -529,6 +529,7 @@ void AyuSettings::validate() {
 
 	validateEnum(_translationProvider, defaults._translationProvider, 3);
 	validateEnum(_fakeStatusType, defaults._fakeStatusType, 3);
+	validateEnum(_messageBubbleStyle, defaults._messageBubbleStyle, 8);
 	if ((_translationProvider.current() == TranslationProvider::Native)
 		&& !Platform::IsTranslateProviderAvailable()) {
 		_translationProvider = defaults._translationProvider.current();
@@ -1125,6 +1126,13 @@ void AyuSettings::setFakeStatusLoop(bool val) {
 	save();
 }
 
+void AyuSettings::setMessageBubbleStyle(MessageBubbleStyle val) {
+	if (_messageBubbleStyle.current() == val) return;
+	_messageBubbleStyle = val;
+	save();
+	repaintApp();
+}
+
 void to_json(nlohmann::json &j, const AyuSettings &s) {
 	auto ghostAccounts = nlohmann::json::object();
 	for (const auto &[key, value] : s._ghostAccounts) {
@@ -1227,6 +1235,7 @@ void to_json(nlohmann::json &j, const AyuSettings &s) {
 		{"disableTypingStatus", s._disableTypingStatus.current()},
 		{"fakeStatusType", s._fakeStatusType.current()},
 		{"fakeStatusLoop", s._fakeStatusLoop.current()},
+		{"messageBubbleStyle", s._messageBubbleStyle.current()},
 		{"messageShotSettings", s._messageShotSettings}
 	};
 }
@@ -1337,6 +1346,7 @@ void from_json(const nlohmann::json &j, AyuSettings &s) {
 	s._disableTypingStatus = j.value("disableTypingStatus", defaults._disableTypingStatus.current());
 	s._fakeStatusType = j.value("fakeStatusType", defaults._fakeStatusType.current());
 	s._fakeStatusLoop = j.value("fakeStatusLoop", defaults._fakeStatusLoop.current());
+	s._messageBubbleStyle = j.value("messageBubbleStyle", defaults._messageBubbleStyle.current());
 
 	if (j.contains("messageShotSettings") && j["messageShotSettings"].is_object()) {
 		j["messageShotSettings"].get_to(s._messageShotSettings);

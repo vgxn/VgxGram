@@ -16,6 +16,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "ayu/ayu_settings.h"
+#include "ayu/features/bubbles/bubble_styles.h"
 
 
 namespace Ui {
@@ -309,6 +310,31 @@ void PaintSolidBubble(QPainter &p, const SimpleBubble &args) {
 		tail.paint(p, bottomPosition - tailShift, args.outerWidth);
 		return tail.width();
 	});
+
+	// VgxGram: subtle style decoration painted behind the message content.
+	if (!args.selected) {
+		const auto style = AyuSettings::getInstance().messageBubbleStyle();
+		const auto emoji = AyuFeatures::BubbleStyles::Decoration(style);
+		const auto rect = args.geometry;
+		if (!emoji.isEmpty() && rect.width() >= 96 && rect.height() >= 34) {
+			const auto px = std::clamp(rect.height() - 14, 14, 30);
+			auto font = QFont(QString::fromUtf8("Segoe UI Emoji"));
+			font.setPixelSize(px);
+			p.save();
+			p.setOpacity(p.opacity() * 0.22);
+			p.setFont(font);
+			p.setPen(QColor(0, 0, 0));
+			p.drawText(
+				QRect(
+					rect.right() - px - 16,
+					rect.top(),
+					px + 10,
+					rect.height()),
+				Qt::AlignRight | Qt::AlignVCenter,
+				emoji);
+			p.restore();
+		}
+	}
 }
 
 } // namespace

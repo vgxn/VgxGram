@@ -60,6 +60,19 @@ enum class FakeStatusType {
 	RecordVideo = 3,
 };
 
+// VgxGram: TikTok-style message bubble palettes.
+enum class MessageBubbleStyle {
+	Default = 0,
+	OliviaRodrigo = 1,
+	DuckFrog = 2,
+	BuffCat = 3,
+	Capybara = 4,
+	Frog = 5,
+	CatDog = 6,
+	Facepalm = 7,
+	InLove = 8,
+};
+
 NLOHMANN_JSON_SERIALIZE_ENUM(PeerIdDisplay, {
 	{PeerIdDisplay::Hidden, 0},
 	{PeerIdDisplay::TelegramApi, 1},
@@ -96,6 +109,18 @@ NLOHMANN_JSON_SERIALIZE_ENUM(FakeStatusType, {
 	{FakeStatusType::RecordVoice, "record_voice"},
 	{FakeStatusType::ChooseSticker, "choose_sticker"},
 	{FakeStatusType::RecordVideo, "record_video"},
+})
+
+NLOHMANN_JSON_SERIALIZE_ENUM(MessageBubbleStyle, {
+	{MessageBubbleStyle::Default, 0},
+	{MessageBubbleStyle::OliviaRodrigo, 1},
+	{MessageBubbleStyle::DuckFrog, 2},
+	{MessageBubbleStyle::BuffCat, 3},
+	{MessageBubbleStyle::Capybara, 4},
+	{MessageBubbleStyle::Frog, 5},
+	{MessageBubbleStyle::CatDog, 6},
+	{MessageBubbleStyle::Facepalm, 7},
+	{MessageBubbleStyle::InLove, 8},
 })
 
 class GhostModeAccountSettings {
@@ -375,6 +400,7 @@ public:
 	[[nodiscard]] bool disableTypingStatus() const { return _disableTypingStatus.current(); }
 	[[nodiscard]] FakeStatusType fakeStatusType() const { return _fakeStatusType.current(); }
 	[[nodiscard]] bool fakeStatusLoop() const { return _fakeStatusLoop.current(); }
+	[[nodiscard]] MessageBubbleStyle messageBubbleStyle() const { return _messageBubbleStyle.current(); }
 
 	void setSaveDeletedMessages(bool val);
 	void setSaveMessagesHistory(bool val);
@@ -468,6 +494,7 @@ public:
 	void setDisableTypingStatus(bool val);
 	void setFakeStatusType(FakeStatusType val);
 	void setFakeStatusLoop(bool val);
+	void setMessageBubbleStyle(MessageBubbleStyle val);
 
 	[[nodiscard]] rpl::producer<bool> useGlobalGhostModeValue() const { return _useGlobalGhostMode.value(); }
 	[[nodiscard]] rpl::producer<bool> useGlobalGhostModeChanges() const { return _useGlobalGhostMode.changes(); }
@@ -649,6 +676,7 @@ public:
 	[[nodiscard]] rpl::producer<bool> disableTypingStatusValue() const { return _disableTypingStatus.value(); }
 	[[nodiscard]] rpl::producer<FakeStatusType> fakeStatusTypeValue() const { return _fakeStatusType.value(); }
 	[[nodiscard]] rpl::producer<bool> fakeStatusLoopValue() const { return _fakeStatusLoop.value(); }
+	[[nodiscard]] rpl::producer<MessageBubbleStyle> messageBubbleStyleValue() const { return _messageBubbleStyle.value(); }
 	[[nodiscard]] rpl::producer<bool> vgxAutoUpdateChanges() const { return _vgxAutoUpdate.changes(); }
 
 	friend void to_json(nlohmann::json &j, const AyuSettings &s);
@@ -753,6 +781,7 @@ private:
 	rpl::variable<bool> _disableTypingStatus = false;
 	rpl::variable<FakeStatusType> _fakeStatusType = FakeStatusType::Off;
 	rpl::variable<bool> _fakeStatusLoop = false;
+	rpl::variable<MessageBubbleStyle> _messageBubbleStyle = MessageBubbleStyle::Default;
 
 	rpl::variable<bool> _useGlobalGhostMode = true;
 	std::map<uint64, std::unique_ptr<GhostModeAccountSettings>> _ghostAccounts;
