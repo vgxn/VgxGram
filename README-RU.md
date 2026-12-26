@@ -1,4 +1,8 @@
-# VgxGram
+<div align="center">
+  <img src=".github/VgxGram.png" alt="VgxGram" width="140" height="140">
+  <h1>VgxGram</h1>
+  <p>Кастомный десктоп-клиент Telegram для Windows.</p>
+</div>
 
 VgxGram — кастомный десктоп-клиент Telegram для Windows, ориентированный на приватность, удобство и аккуратный внешний вид.
 

@@ -199,8 +199,6 @@ set(ayugram_files
         ayu/ui/boxes/plugin_info_box.h
         ayu/ui/components/image_view.cpp
         ayu/ui/components/image_view.h
-        ayu/ui/components/icon_picker.cpp
-        ayu/ui/components/icon_picker.h
         ayu/ui/components/avatar_corners_preview.cpp
         ayu/ui/components/avatar_corners_preview.h
         ayu/ui/components/message_preview.cpp

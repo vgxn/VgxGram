@@ -1,4 +1,8 @@
-# VgxGram
+<div align="center">
+  <img src=".github/VgxGram.png" alt="VgxGram" width="140" height="140">
+  <h1>VgxGram</h1>
+  <p>A custom Telegram Desktop client for Windows.</p>
+</div>
 
 VgxGram is a custom desktop client for Telegram, built for Windows and focused on privacy, convenience and a clean appearance.
 

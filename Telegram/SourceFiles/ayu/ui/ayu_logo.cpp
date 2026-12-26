@@ -18,16 +18,27 @@ static QImage LAST_LOADED_PAD;
 
 namespace AyuAssets {
 
+namespace {
+
+QString ResolveIcon(const QString &name) {
+	if (QFile::exists(qsl(":/gui/art/ayu/%1/app_icon.ico").arg(name))) {
+		return name;
+	}
+	return QString(AyuAssets::DEFAULT_ICON);
+}
+
+} // namespace
+
 QString appIcoPath() {
 	const auto &settings = AyuSettings::getInstance();
 	return cWorkingDir()
 		+ u"tdata/AyuGram-"_q
-		+ settings.appIcon()
+		+ ResolveIcon(settings.appIcon())
 		+ u".ico"_q;
 }
 
 void loadAppIco() {
-	const auto &settings = AyuSettings::getInstance();
+	const auto name = ResolveIcon(AyuSettings::getInstance().appIcon());
 	const auto iconPath = appIcoPath();
 
 	auto f = QFile(iconPath);
@@ -36,7 +47,7 @@ void loadAppIco() {
 		f.remove();
 	}
 	f.close();
-	QFile::copy(qsl(":/gui/art/ayu/%1/app_icon.ico").arg(settings.appIcon()), iconPath);
+	QFile::copy(qsl(":/gui/art/ayu/%1/app_icon.ico").arg(name), iconPath);
 }
 
 QImage CreateImage(const QString &name, const QSize resultImageSize, const int padding = 0) {
@@ -93,15 +104,16 @@ QImage CreateImage(const QString &name, const QSize resultImageSize, const int p
 
 void loadIcons() {
 	const auto &settings = AyuSettings::getInstance();
-	if (LAST_LOADED_NAME != settings.appIcon()) {
-		LAST_LOADED_NAME = settings.appIcon();
-		LAST_LOADED = CreateImage(settings.appIcon(), Size(256));
-		LAST_LOADED_PAD = CreateImage(settings.appIcon(), Size(256), 12);
+	const auto name = ResolveIcon(settings.appIcon());
+	if (LAST_LOADED_NAME != name) {
+		LAST_LOADED_NAME = name;
+		LAST_LOADED = CreateImage(name, Size(256));
+		LAST_LOADED_PAD = CreateImage(name, Size(256), 12);
 	}
 }
 
 QImage loadPreview(const QString &name) {
-	return CreateImage(name, Size(st::iconPickerIconSize), st::iconPickerImagePadding);
+	return CreateImage(ResolveIcon(name), Size(st::iconPickerIconSize), st::iconPickerImagePadding);
 }
 
 QString currentAppLogoName() {
