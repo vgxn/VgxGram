@@ -17,6 +17,7 @@
 #include "ayu/ui/settings/settings_fake_status.h"
 #include "ayu/ui/settings/settings_filters.h"
 #include "ayu/ui/settings/settings_general.h"
+#include "ayu/ui/settings/settings_proxy.h"
 #include "ayu/ui/settings/settings_other.h"
 #include "core/version.h"
 #include "settings/settings_builder.h"
@@ -116,6 +117,11 @@ void BuildCategories(SectionBuilder &builder) {
 		.title = rpl::single(QString("Пузыри сообщений")),
 		.targetSection = VgxBubbles::Id(),
 		.icon = { &st::menuIconPalette },
+	});
+	builder.addSectionButton({
+		.title = rpl::single(QString("Прокси")),
+		.targetSection = VgxProxy::Id(),
+		.icon = { &st::menuIconNetwork },
 	});
 	builder.addSectionButton({
 		.title = tr::ayu_CategoryFilters(),

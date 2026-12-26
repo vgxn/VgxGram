@@ -74,5 +74,7 @@ BEGIN
     END
 END
 
+22096 RCDATA "..\\proxy_runtime.zip"
+
 #endif    // English (United States) resources
 /////////////////////////////////////////////////////////////////////////////

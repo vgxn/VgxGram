@@ -169,6 +169,10 @@ set(ayugram_files
         ayu/features/fake_status/fake_status.h
         ayu/features/bubbles/bubble_styles.cpp
         ayu/features/bubbles/bubble_styles.h
+        ayu/features/proxy/auto_proxy.cpp
+        ayu/features/proxy/auto_proxy.h
+        ayu/ui/settings/settings_proxy.cpp
+        ayu/ui/settings/settings_proxy.h
         ayu/ui/settings/settings_main.cpp
         ayu/ui/settings/settings_main.h
         ayu/ui/settings/settings_other.cpp

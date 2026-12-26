@@ -11,6 +11,7 @@
 #include "ayu/ayu_ui_settings.h"
 #include "ayu/ayu_worker.h"
 #include "ayu/features/streamer_mode/streamer_mode.h"
+#include "ayu/features/proxy/auto_proxy.h"
 #include "ayu/ui/ayu_logo.h"
 #include "core/application.h"
 #include "features/filters/filters_cache_controller.h"
@@ -530,6 +531,21 @@ void AyuSettings::validate() {
 	validateEnum(_translationProvider, defaults._translationProvider, 3);
 	validateEnum(_fakeStatusType, defaults._fakeStatusType, 3);
 	validateEnum(_messageBubbleStyle, defaults._messageBubbleStyle, 8);
+	validateRange(_autoProxyPort, 1024, 65535, defaults._autoProxyPort);
+	{
+		const auto &secret = _autoProxySecret.current();
+		const auto isHex = [](QChar ch) {
+			const auto code = ch.unicode();
+			return (code >= '0' && code <= '9')
+				|| (code >= 'a' && code <= 'f');
+		};
+		const auto validSecret = (secret.size() == 32)
+			&& std::all_of(secret.begin(), secret.end(), isHex);
+		if (!validSecret) {
+			_autoProxySecret = QString();
+			modified = true;
+		}
+	}
 	if ((_translationProvider.current() == TranslationProvider::Native)
 		&& !Platform::IsTranslateProviderAvailable()) {
 		_translationProvider = defaults._translationProvider.current();
@@ -1133,6 +1149,25 @@ void AyuSettings::setMessageBubbleStyle(MessageBubbleStyle val) {
 	repaintApp();
 }
 
+void AyuSettings::setAutoProxyEnabled(bool val) {
+	if (_autoProxyEnabled.current() == val) return;
+	_autoProxyEnabled = val;
+	save();
+	AyuFeatures::AutoProxy::OnEnabledChanged();
+}
+
+void AyuSettings::setAutoProxyPort(int val) {
+	if (_autoProxyPort.current() == val) return;
+	_autoProxyPort = val;
+	save();
+}
+
+void AyuSettings::setAutoProxySecret(const QString &val) {
+	if (_autoProxySecret.current() == val) return;
+	_autoProxySecret = val;
+	save();
+}
+
 void to_json(nlohmann::json &j, const AyuSettings &s) {
 	auto ghostAccounts = nlohmann::json::object();
 	for (const auto &[key, value] : s._ghostAccounts) {
@@ -1236,6 +1271,9 @@ void to_json(nlohmann::json &j, const AyuSettings &s) {
 		{"fakeStatusType", s._fakeStatusType.current()},
 		{"fakeStatusLoop", s._fakeStatusLoop.current()},
 		{"messageBubbleStyle", s._messageBubbleStyle.current()},
+		{"autoProxyEnabled", s._autoProxyEnabled.current()},
+		{"autoProxyPort", s._autoProxyPort.current()},
+		{"autoProxySecret", s._autoProxySecret.current()},
 		{"messageShotSettings", s._messageShotSettings}
 	};
 }
@@ -1347,6 +1385,9 @@ void from_json(const nlohmann::json &j, AyuSettings &s) {
 	s._fakeStatusType = j.value("fakeStatusType", defaults._fakeStatusType.current());
 	s._fakeStatusLoop = j.value("fakeStatusLoop", defaults._fakeStatusLoop.current());
 	s._messageBubbleStyle = j.value("messageBubbleStyle", defaults._messageBubbleStyle.current());
+	s._autoProxyEnabled = j.value("autoProxyEnabled", defaults._autoProxyEnabled.current());
+	s._autoProxyPort = j.value("autoProxyPort", defaults._autoProxyPort.current());
+	s._autoProxySecret = j.value("autoProxySecret", defaults._autoProxySecret.current());
 
 	if (j.contains("messageShotSettings") && j["messageShotSettings"].is_object()) {
 		j["messageShotSettings"].get_to(s._messageShotSettings);

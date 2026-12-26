@@ -401,6 +401,9 @@ public:
 	[[nodiscard]] FakeStatusType fakeStatusType() const { return _fakeStatusType.current(); }
 	[[nodiscard]] bool fakeStatusLoop() const { return _fakeStatusLoop.current(); }
 	[[nodiscard]] MessageBubbleStyle messageBubbleStyle() const { return _messageBubbleStyle.current(); }
+	[[nodiscard]] bool autoProxyEnabled() const { return _autoProxyEnabled.current(); }
+	[[nodiscard]] int autoProxyPort() const { return _autoProxyPort.current(); }
+	[[nodiscard]] QString autoProxySecret() const { return _autoProxySecret.current(); }
 
 	void setSaveDeletedMessages(bool val);
 	void setSaveMessagesHistory(bool val);
@@ -495,6 +498,9 @@ public:
 	void setFakeStatusType(FakeStatusType val);
 	void setFakeStatusLoop(bool val);
 	void setMessageBubbleStyle(MessageBubbleStyle val);
+	void setAutoProxyEnabled(bool val);
+	void setAutoProxyPort(int val);
+	void setAutoProxySecret(const QString &val);
 
 	[[nodiscard]] rpl::producer<bool> useGlobalGhostModeValue() const { return _useGlobalGhostMode.value(); }
 	[[nodiscard]] rpl::producer<bool> useGlobalGhostModeChanges() const { return _useGlobalGhostMode.changes(); }
@@ -677,6 +683,9 @@ public:
 	[[nodiscard]] rpl::producer<FakeStatusType> fakeStatusTypeValue() const { return _fakeStatusType.value(); }
 	[[nodiscard]] rpl::producer<bool> fakeStatusLoopValue() const { return _fakeStatusLoop.value(); }
 	[[nodiscard]] rpl::producer<MessageBubbleStyle> messageBubbleStyleValue() const { return _messageBubbleStyle.value(); }
+	[[nodiscard]] rpl::producer<bool> autoProxyEnabledValue() const { return _autoProxyEnabled.value(); }
+	[[nodiscard]] rpl::producer<bool> autoProxyEnabledChanges() const { return _autoProxyEnabled.changes(); }
+	[[nodiscard]] rpl::producer<QString> autoProxySecretValue() const { return _autoProxySecret.value(); }
 	[[nodiscard]] rpl::producer<bool> vgxAutoUpdateChanges() const { return _vgxAutoUpdate.changes(); }
 
 	friend void to_json(nlohmann::json &j, const AyuSettings &s);
@@ -782,6 +791,9 @@ private:
 	rpl::variable<FakeStatusType> _fakeStatusType = FakeStatusType::Off;
 	rpl::variable<bool> _fakeStatusLoop = false;
 	rpl::variable<MessageBubbleStyle> _messageBubbleStyle = MessageBubbleStyle::Default;
+	rpl::variable<bool> _autoProxyEnabled = false;
+	rpl::variable<int> _autoProxyPort = 1443;
+	rpl::variable<QString> _autoProxySecret;
 
 	rpl::variable<bool> _useGlobalGhostMode = true;
 	std::map<uint64, std::unique_ptr<GhostModeAccountSettings>> _ghostAccounts;
