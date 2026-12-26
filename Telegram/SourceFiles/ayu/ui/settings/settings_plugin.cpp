@@ -30,7 +30,7 @@ void BuildPlugins(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 	const auto controller = builder.controller();
 
 	builder.addSubsectionTitle(rpl::single(QString(
-		"Плагины на Python и Lua (через встроенный рантайм)")));
+		"Плагины на Python (через встроенный рантайм)")));
 
 	ayu.addSettingToggle({
 		.id = u"vgx/pluginApiEnabled"_q,
