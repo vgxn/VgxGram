@@ -48,6 +48,7 @@ constexpr auto kMaxRedirects = 5;
 constexpr auto kStartupDelayMs = 6000;
 constexpr auto kStartupRetryMs = 3000;
 constexpr auto kStartupMaxRetries = 20;
+constexpr auto kPeriodicCheckMs = 6 * 60 * 60 * 1000; // 6 hours between background checks.
 
 struct UpdateInfo {
 	QString version;
@@ -152,6 +153,25 @@ struct UpdateInfo {
 	return true;
 }
 
+[[nodiscard]] QString FileSha256(const QString &path) {
+	QFile file(path);
+	if (!file.open(QIODevice::ReadOnly)) {
+		return {};
+	}
+	auto hash = QCryptographicHash(QCryptographicHash::Sha256);
+	while (true) {
+		const auto chunk = file.read(1024 * 1024);
+		if (chunk.isEmpty()) {
+			break;
+		}
+		hash.addData(chunk);
+	}
+	if (file.error() != QFileDevice::NoError) {
+		return {};
+	}
+	return QString::fromLatin1(hash.result().toHex());
+}
+
 class Manager final : public QObject {
 public:
 	Manager();
@@ -164,10 +184,11 @@ private:
 	void checkFinished();
 	void showInform(const QString &text) const;
 	void showFound(const UpdateInfo &info);
-	void startDownload(const UpdateInfo &info);
+	void startDownload(const UpdateInfo &info, bool interactive);
 	void downloadReadyRead();
 	void downloadFinished();
 	void finishDownloadSuccess();
+	void promptRestart(const UpdateInfo &info, const QString &path);
 	void applyDownloaded(const UpdateInfo &info, const QString &sourcePath);
 	void failApply(const QString &error);
 	void cleanupDownload();
@@ -178,6 +199,7 @@ private:
 
 	QNetworkAccessManager _network;
 	QNetworkReply *_reply = nullptr;
+	QTimer _periodicTimer;
 
 	bool _interactive = false;
 	bool _checking = false;
@@ -198,7 +220,19 @@ Manager &Instance() {
 	return *instance;
 }
 
-Manager::Manager() = default;
+Manager::Manager() {
+	_periodicTimer.setSingleShot(true);
+	connect(&_periodicTimer, &QTimer::timeout, this, [this] {
+		if (!AyuSettings::getInstance().vgxAutoUpdate()) {
+			return;
+		}
+		if (_checking || _downloading) {
+			_periodicTimer.start(kPeriodicCheckMs);
+			return;
+		}
+		check(false);
+	});
+}
 
 QNetworkRequest Manager::makeRequest(const QUrl &url, int timeoutMs) const {
 	QNetworkRequest request(url);
@@ -291,6 +325,9 @@ void Manager::checkFinished() {
 	reply->deleteLater();
 
 	const auto interactive = _interactive;
+	if (!interactive) {
+		_periodicTimer.start(kPeriodicCheckMs);
+	}
 	const auto failed = [&](const QString &reason) {
 		if (interactive) {
 			showInform(u"Не удалось проверить обновления: "_q + reason);
@@ -332,7 +369,11 @@ void Manager::checkFinished() {
 		}
 		return;
 	}
-	showFound(info);
+	if (interactive) {
+		showFound(info);
+	} else {
+		startDownload(info, false);
+	}
 }
 
 void Manager::showFound(const UpdateInfo &info) {
@@ -354,26 +395,22 @@ void Manager::showFound(const UpdateInfo &info) {
 	window->uiShow()->showBox(Ui::MakeConfirmBox({
 		.text = text,
 		.confirmed = [this, infoCopy] {
-			startDownload(infoCopy);
+			startDownload(infoCopy, true);
 		},
 		.confirmText = u"Установить"_q,
 		.cancelText = u"Позже"_q,
 	}));
 }
 
-void Manager::startDownload(const UpdateInfo &info) {
+void Manager::startDownload(const UpdateInfo &info, bool interactive) {
 	if (_downloading) {
 		return;
 	}
-	_interactive = true;
-	_downloading = true;
-	_downloadFailed = false;
-	_downloadError.clear();
+	_interactive = interactive;
 	_update = info;
 
 	const auto directory = cWorkingDir() + u"tupdates/"_q;
 	if (!QDir().mkpath(directory)) {
-		_downloading = false;
 		failApply(u"Не удалось создать папку для обновления."_q);
 		return;
 	}
@@ -381,6 +418,18 @@ void Manager::startDownload(const UpdateInfo &info) {
 		+ u"VgxGram-"_q
 		+ info.version
 		+ u".exe"_q;
+	if (QFile::exists(_finalPath) && FileSha256(_finalPath) == info.sha256) {
+		// Already downloaded and verified on an earlier pass; do not pull 200+ MiB twice.
+		if (_interactive) {
+			applyDownloaded(info, _finalPath);
+		} else {
+			promptRestart(info, _finalPath);
+		}
+		return;
+	}
+	_downloading = true;
+	_downloadFailed = false;
+	_downloadError.clear();
 	_partPath = _finalPath + u".part"_q;
 	QFile::remove(_partPath);
 
@@ -517,7 +566,11 @@ void Manager::finishDownloadSuccess() {
 	_partPath.clear();
 	_finalPath.clear();
 	_downloading = false;
-	applyDownloaded(info, path);
+	if (_interactive) {
+		applyDownloaded(info, path);
+	} else {
+		promptRestart(info, path);
+	}
 }
 
 void Manager::cleanupDownload() {
@@ -544,6 +597,31 @@ void Manager::failApply(const QString &error) {
 		showInform(error);
 	}
 	clearDownloadState();
+}
+
+void Manager::promptRestart(const UpdateInfo &info, const QString &path) {
+	const auto window = Core::App().activeWindow();
+	if (!window) {
+		// The verified file stays in tupdates/; the next check picks it up without re-downloading.
+		return;
+	}
+	auto text = u"Обновление VgxGram "_q
+		+ info.version
+		+ u" загружено и проверено."_q;
+	if (!info.notes.isEmpty()) {
+		text += u"\n\n"_q + info.notes;
+	}
+	text += u"\n\nПерезапустить VgxGram, чтобы установить обновление сейчас?"_q;
+	const auto infoCopy = info;
+	const auto pathCopy = path;
+	window->uiShow()->showBox(Ui::MakeConfirmBox({
+		.text = text,
+		.confirmed = [this, infoCopy, pathCopy] {
+			applyDownloaded(infoCopy, pathCopy);
+		},
+		.confirmText = u"Перезапустить"_q,
+		.cancelText = u"Позже"_q,
+	}));
 }
 
 void Manager::applyDownloaded(const UpdateInfo &info, const QString &sourcePath) {
