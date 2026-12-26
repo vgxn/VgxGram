@@ -19,6 +19,7 @@ VgxGram is a custom desktop client for Telegram, built for Windows and focused o
 - Translator
 - Enhanced appearance
 - Built-in auto-updater via GitHub Releases
+- Python plugin API (hot reload, triggers, farm, commands)
 
 ## Downloads
 
@@ -29,6 +30,10 @@ Prebuilt Windows builds are published in the [Releases](../../releases) tab.
 ### Build from source
 
 Build instructions are available in [docs](docs/).
+
+## Plugins
+
+Plugin API (Python-only) documentation: [docs/plugin_api.md](docs/plugin_api.md).
 
 ## License
 

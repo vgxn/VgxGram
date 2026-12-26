@@ -15,18 +15,36 @@
 #include "ayu/ayu_settings.h"
 #include "ayu/libs/json.hpp"
 #include "core/application.h"
+#include "core/version.h"
 #include "history/history_item.h"
 #include "window/window_controller.h"
 
 #include <QCoreApplication>
+#include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonParseError>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
 #include <QProcess>
+#include <QSet>
 #include <QTimer>
+#include <QUrl>
 
 namespace AyuFeatures::Plugin {
 namespace {
+
+constexpr auto kCatalogUrl
+	= "https://raw.githubusercontent.com/vgxn/VgxGram/main/plugins/catalog.json";
+constexpr auto kMaxCatalogSize = 512 * 1024;
+constexpr auto kMaxPluginSize = 1024 * 1024;
+constexpr auto kNetworkTimeoutMs = 20000;
+constexpr auto kMaxRedirects = 5;
 
 [[nodiscard]] QString FeatureRoot() {
 	return cWorkingDir() + QLatin1Char('/') + QLatin1String("vgx_plugin");
@@ -44,16 +62,125 @@ namespace {
 	return FeatureRoot() + QLatin1Char('/') + QLatin1String("channel.log");
 }
 
-[[nodiscard]] QString HostLogPath() {
-	return FeatureRoot() + QLatin1Char('/') + QLatin1String("host.log");
-}
-
 [[nodiscard]] QString PluginsDir() {
 	const auto dir = AyuSettings::getInstance().pluginDir();
 	if (!dir.isEmpty()) {
 		return dir;
 	}
 	return cWorkingDir() + QLatin1Char('/') + QLatin1String("plugins");
+}
+
+[[nodiscard]] QString RuntimeRoot() {
+	return cWorkingDir() + QLatin1Char('/') + QLatin1String("proxy_runtime");
+}
+
+[[nodiscard]] QString RuntimePluginsDir() {
+	return RuntimeRoot() + QLatin1Char('/') + QLatin1String("plugins");
+}
+
+[[nodiscard]] QString DisabledPath() {
+	return FeatureRoot() + QLatin1Char('/') + QLatin1String("disabled.json");
+}
+
+[[nodiscard]] QString CatalogPath() {
+	return FeatureRoot() + QLatin1Char('/') + QLatin1String("catalog.json");
+}
+
+[[nodiscard]] QString BundledCatalogPath() {
+	return RuntimePluginsDir() + QLatin1Char('/') + QLatin1String("catalog.json");
+}
+
+[[nodiscard]] bool IsSafePluginFile(const QString &name) {
+	if (!name.endsWith(u".py"_q) || name.size() <= 3) {
+		return false;
+	}
+	return !name.contains(u'/'_q) && !name.contains(u'\\'_q)
+		&& !name.contains(u".."_q) && !name.startsWith(u'.'_q);
+}
+
+[[nodiscard]] QNetworkRequest MakeRequest(const QUrl &url) {
+	QNetworkRequest request(url);
+	request.setAttribute(
+		QNetworkRequest::RedirectPolicyAttribute,
+		QNetworkRequest::NoLessSafeRedirectPolicy);
+	request.setMaximumRedirectsAllowed(kMaxRedirects);
+	request.setAttribute(
+		QNetworkRequest::CacheLoadControlAttribute,
+		QNetworkRequest::AlwaysNetwork);
+	request.setRawHeader("Cache-Control", "no-cache");
+	request.setHeader(
+		QNetworkRequest::UserAgentHeader,
+		u"VgxGram/"_q + QString::fromLatin1(AppVersionStr));
+	request.setTransferTimeout(kNetworkTimeoutMs);
+	return request;
+}
+
+[[nodiscard]] QNetworkAccessManager *Network() {
+	static auto manager = new QNetworkAccessManager();
+	return manager;
+}
+
+bool WriteFileAtomic(const QString &path, const QByteArray &data) {
+	QDir().mkpath(QFileInfo(path).absolutePath());
+	const auto tmp = path + QLatin1String(".tmp");
+	auto file = QFile(tmp);
+	if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+		return false;
+	}
+	const auto written = file.write(data);
+	file.close();
+	if (written != data.size()) {
+		QFile::remove(tmp);
+		return false;
+	}
+	QFile::remove(path);
+	return QFile::rename(tmp, path);
+}
+
+[[nodiscard]] QStringList ReadDisabled() {
+	auto result = QStringList();
+	auto file = QFile(DisabledPath());
+	if (!file.open(QIODevice::ReadOnly)) {
+		return result;
+	}
+	const auto parsed = QJsonDocument::fromJson(file.readAll());
+	file.close();
+	for (const auto &value : parsed.array()) {
+		const auto name = value.toString();
+		if (!name.isEmpty()) {
+			result.push_back(name);
+		}
+	}
+	return result;
+}
+
+bool WriteDisabled(const QStringList &list) {
+	auto array = QJsonArray();
+	for (const auto &name : list) {
+		array.append(name);
+	}
+	return WriteFileAtomic(
+		DisabledPath(),
+		QJsonDocument(array).toJson(QJsonDocument::Compact));
+}
+
+void EnsurePluginsDir() {
+	const auto dir = PluginsDir();
+	if (QFileInfo::exists(dir)) {
+		return;
+	}
+	QDir().mkpath(dir);
+	const auto bundled = RuntimePluginsDir();
+	const auto names = QDir(bundled).entryList(
+		QStringList{ QStringLiteral("*.py") },
+		QDir::Files);
+	for (const auto &name : names) {
+		if (IsSafePluginFile(name)) {
+			QFile::copy(
+				bundled + QLatin1Char('/') + name,
+				dir + QLatin1Char('/') + name);
+		}
+	}
 }
 
 struct State {
@@ -82,6 +209,8 @@ void WriteEvent(const QString &json) {
 	auto &state = S();
 	const auto name = QStringLiteral("evt_")
 		+ QString::number(state.eventCounter.fetch_add(1))
+		+ QLatin1Char('_')
+		+ QString::number(QCoreApplication::applicationPid())
 		+ QStringLiteral(".json");
 	const auto path = EventsDir() + QLatin1Char('/') + name;
 	auto file = QFile(path);
@@ -161,20 +290,20 @@ void Start() {
 		Stop();
 		return;
 	}
-	const auto python = cWorkingDir() + QLatin1Char('/') + QLatin1String("proxy_runtime/python/python.exe");
+	const auto python = RuntimeRoot() + QLatin1String("/python/python.exe");
 	if (!QFileInfo::exists(python)) {
 		SetStatus(QStringLiteral("Ошибка: встроенный рантайм не найден"));
 		return;
 	}
 	EnsureDirs();
+	EnsurePluginsDir();
 	KillProcess();
 	auto process = new QProcess();
 	state.process = process;
 	process->setProgram(python);
-	const auto runtimeRoot = cWorkingDir() + QLatin1Char('/') + QLatin1String("proxy_runtime");
 	const auto bootstrap = QStringLiteral(
 		"import sys; sys.path.insert(0, r'%1'); import vgx_plugin; vgx_plugin.main()")
-		.arg(runtimeRoot);
+		.arg(RuntimeRoot());
 	process->setArguments({
 		"-c", bootstrap,
 		"--events-dir", EventsDir(),
@@ -182,9 +311,18 @@ void Start() {
 		"--plugins", PluginsDir(),
 		"--channel-log", ChannelLogPath(),
 		"--log", HostLogPath(),
+		"--state-dir", FeatureRoot(),
 	});
 	process->setStandardOutputFile(HostLogPath());
 	process->setStandardErrorFile(HostLogPath());
+	QObject::connect(
+		process,
+		&QProcess::finished,
+		process,
+		[](int exitCode, QProcess::ExitStatus) {
+			SetStatus(QStringLiteral("Хост плагинов остановлен (код %1)")
+				.arg(exitCode));
+		});
 	process->start();
 	if (!process->waitForStarted(8000)) {
 		SetStatus(QStringLiteral("Ошибка: не удалось запустить хост плагинов"));
@@ -203,7 +341,325 @@ void Start() {
 	SetStatus(QStringLiteral("Плагины запущены"));
 }
 
+[[nodiscard]] bool ParseCatalog(
+		const QByteArray &data,
+		std::vector<CatalogEntry> *result) {
+	auto error = QJsonParseError();
+	const auto parsed = QJsonDocument::fromJson(data, &error);
+	if (parsed.isNull() || error.error != QJsonParseError::NoError) {
+		return false;
+	}
+	const auto root = parsed.object();
+	const auto list = root.value(u"plugins"_q);
+	if (!list.isArray()) {
+		return false;
+	}
+	result->clear();
+	const auto pluginsDir = PluginsPath();
+	for (const auto &value : list.toArray()) {
+		const auto object = value.toObject();
+		const auto file = QFileInfo(
+			object.value(u"file"_q).toString()).fileName();
+		if (!IsSafePluginFile(file)) {
+			continue;
+		}
+		auto entry = CatalogEntry();
+		entry.id = object.value(u"id"_q).toString();
+		entry.name = object.value(u"name"_q).toString();
+		entry.version = object.value(u"version"_q).toString();
+		entry.author = object.value(u"author"_q).toString();
+		entry.description = object.value(u"description"_q).toString();
+		entry.file = file;
+		entry.url = object.value(u"url"_q).toString();
+		entry.bundled = object.value(u"bundled"_q).toBool(false)
+			|| QFileInfo::exists(RuntimePluginsDir() + QLatin1Char('/') + file);
+		entry.installed = QFileInfo::exists(
+			pluginsDir + QLatin1Char('/') + file);
+		if (entry.name.isEmpty()) {
+			entry.name = file.chopped(3);
+		}
+		result->push_back(std::move(entry));
+	}
+	return true;
+}
+
+[[nodiscard]] bool ReadCatalogFile(
+		const QString &path,
+		std::vector<CatalogEntry> *result) {
+	auto file = QFile(path);
+	if (!file.open(QIODevice::ReadOnly)) {
+		return false;
+	}
+	const auto data = file.readAll();
+	file.close();
+	return ParseCatalog(data, result);
+}
+
 } // namespace
+
+bool Running() {
+	const auto &state = S();
+	return state.process && state.process->state() == QProcess::Running;
+}
+
+QString PluginsPath() {
+	return PluginsDir();
+}
+
+QString StatusPath() {
+	return FeatureRoot() + QLatin1Char('/') + QLatin1String("status.json");
+}
+
+QString HostLogPath() {
+	return FeatureRoot() + QLatin1Char('/') + QLatin1String("host.log");
+}
+
+std::vector<PluginInfo> Installed() {
+	auto result = std::vector<PluginInfo>();
+	const auto pluginsDir = QDir(PluginsDir());
+	const auto onDisk = pluginsDir.entryList(
+		QStringList{ QStringLiteral("*.py") },
+		QDir::Files);
+	const auto exists = [&](const QString &file) {
+		return onDisk.contains(file);
+	};
+	auto seen = QSet<QString>();
+	auto file = QFile(StatusPath());
+	if (file.open(QIODevice::ReadOnly)) {
+		const auto parsed = QJsonDocument::fromJson(file.readAll());
+		file.close();
+		const auto list = parsed.object().value(u"plugins"_q);
+		if (list.isArray()) {
+			for (const auto &value : list.toArray()) {
+				const auto object = value.toObject();
+				const auto name = object.value(u"file"_q).toString();
+				if (!IsSafePluginFile(name) || !exists(name)) {
+					continue;
+				}
+				auto info = PluginInfo();
+				info.file = name;
+				info.name = object.value(u"name"_q).toString();
+				if (info.name.isEmpty()) {
+					info.name = name.chopped(3);
+				}
+				info.version = object.value(u"version"_q).toString();
+				info.author = object.value(u"author"_q).toString();
+				info.description = object.value(u"description"_q).toString();
+				info.error = object.value(u"error"_q).toString();
+				info.enabled = object.value(u"enabled"_q).toBool(true);
+				info.loaded = object.value(u"loaded"_q).toBool(false);
+				for (const auto &perm : object.value(u"permissions"_q).toArray()) {
+					info.permissions.push_back(perm.toString());
+				}
+				for (const auto &cmd : object.value(u"commands"_q).toArray()) {
+					const auto cmdObject = cmd.toObject();
+					auto command = Command();
+					command.name = cmdObject.value(u"name"_q).toString();
+					command.title = cmdObject.value(u"title"_q).toString();
+					if (command.title.isEmpty()) {
+						command.title = command.name;
+					}
+					if (!command.name.isEmpty()) {
+						info.commands.push_back(std::move(command));
+					}
+				}
+				seen.insert(name);
+				result.push_back(std::move(info));
+			}
+		}
+	}
+	// Plugins present on disk but missing from status.json (host not running
+	// or file just dropped into the folder).
+	const auto disabled = ReadDisabled();
+	for (const auto &name : onDisk) {
+		if (!IsSafePluginFile(name) || seen.contains(name)) {
+			continue;
+		}
+		auto info = PluginInfo();
+		info.file = name;
+		info.name = name.chopped(3);
+		info.enabled = !disabled.contains(name);
+		result.push_back(std::move(info));
+	}
+	return result;
+}
+
+std::vector<CatalogEntry> Catalog() {
+	auto result = std::vector<CatalogEntry>();
+	if (ReadCatalogFile(CatalogPath(), &result)) {
+		return result;
+	}
+	if (ReadCatalogFile(BundledCatalogPath(), &result)) {
+		return result;
+	}
+	return {};
+}
+
+void RefreshCatalog(Fn<void(bool, const QString &)> done) {
+	const auto url = QUrl(QString::fromLatin1(kCatalogUrl));
+	auto reply = Network()->get(MakeRequest(url));
+	QObject::connect(
+		reply,
+		&QNetworkReply::finished,
+		reply,
+		[=] {
+			reply->deleteLater();
+			const auto fail = [&](const QString &reason) {
+				if (done) {
+					done(false, reason);
+				}
+			};
+			if (reply->error() != QNetworkReply::NoError) {
+				fail(reply->errorString());
+				return;
+			}
+			const auto status = reply
+				->attribute(QNetworkRequest::HttpStatusCodeAttribute)
+				.toInt();
+			if (status != 200) {
+				fail(QStringLiteral("сервер вернул код %1").arg(status));
+				return;
+			}
+			const auto data = reply->readAll();
+			if (data.size() > kMaxCatalogSize) {
+				fail(QStringLiteral("каталог слишком большой"));
+				return;
+			}
+			auto entries = std::vector<CatalogEntry>();
+			if (!ParseCatalog(data, &entries)) {
+				fail(QStringLiteral("некорректный формат каталога"));
+				return;
+			}
+			if (!WriteFileAtomic(CatalogPath(), data)) {
+				fail(QStringLiteral("не удалось сохранить каталог"));
+				return;
+			}
+			if (done) {
+				done(true, QString());
+			}
+		});
+}
+
+void InstallPlugin(
+		const CatalogEntry &entry,
+		Fn<void(bool, const QString &)> done) {
+	const auto file = QFileInfo(entry.file).fileName();
+	const auto fail = [&](const QString &reason) {
+		if (done) {
+			done(false, reason);
+		}
+	};
+	if (!IsSafePluginFile(file)) {
+		fail(QStringLiteral("некорректное имя файла плагина"));
+		return;
+	}
+	EnsurePluginsDir();
+	const auto dest = PluginsDir() + QLatin1Char('/') + file;
+	const auto bundled = RuntimePluginsDir() + QLatin1Char('/') + file;
+	if (entry.bundled && QFileInfo::exists(bundled)) {
+		QFile::remove(dest);
+		if (QFile::copy(bundled, dest)) {
+			if (done) {
+				done(true, QString());
+			}
+		} else {
+			fail(QStringLiteral("не удалось скопировать плагин"));
+		}
+		return;
+	}
+	const auto url = QUrl(entry.url);
+	if (!url.isValid() || url.scheme() != u"https"_q) {
+		fail(QStringLiteral("некорректная ссылка на плагин"));
+		return;
+	}
+	auto reply = Network()->get(MakeRequest(url));
+	QObject::connect(
+		reply,
+		&QNetworkReply::finished,
+		reply,
+		[=] {
+			reply->deleteLater();
+			if (reply->error() != QNetworkReply::NoError) {
+				fail(reply->errorString());
+				return;
+			}
+			const auto status = reply
+				->attribute(QNetworkRequest::HttpStatusCodeAttribute)
+				.toInt();
+			if (status != 200) {
+				fail(QStringLiteral("сервер вернул код %1").arg(status));
+				return;
+			}
+			const auto data = reply->readAll();
+			if (data.isEmpty() || data.size() > kMaxPluginSize) {
+				fail(QStringLiteral("некорректный размер файла плагина"));
+				return;
+			}
+			if (!WriteFileAtomic(dest, data)) {
+				fail(QStringLiteral("не удалось сохранить плагин"));
+				return;
+			}
+			if (done) {
+				done(true, QString());
+			}
+		});
+}
+
+bool SetPluginEnabled(const QString &file, bool enabled) {
+	if (!IsSafePluginFile(file)) {
+		return false;
+	}
+	auto disabled = ReadDisabled();
+	const auto contained = disabled.contains(file);
+	if (enabled == !contained) {
+		return true;
+	}
+	if (enabled) {
+		disabled.removeAll(file);
+	} else {
+		disabled.push_back(file);
+	}
+	return WriteDisabled(disabled);
+}
+
+bool RemovePlugin(const QString &file) {
+	if (!IsSafePluginFile(file)) {
+		return false;
+	}
+	const auto path = PluginsDir() + QLatin1Char('/') + file;
+	const auto removed = QFile::remove(path);
+	auto disabled = ReadDisabled();
+	if (disabled.removeAll(file) > 0) {
+		WriteDisabled(disabled);
+	}
+	return removed;
+}
+
+void TriggerCommand(const QString &file, const QString &command) {
+	if (!IsSafePluginFile(file) || command.isEmpty()) {
+		return;
+	}
+	nlohmann::json j;
+	j["type"] = "action";
+	j["plugin"] = file.toStdString();
+	j["name"] = command.toStdString();
+	WriteEvent(QString::fromStdString(j.dump()));
+}
+
+void OpenPluginsFolder() {
+	EnsurePluginsDir();
+	QDesktopServices::openUrl(QUrl::fromLocalFile(PluginsDir()));
+}
+
+void OpenHostLog() {
+	auto file = QFile(HostLogPath());
+	if (!file.exists()) {
+		QDir().mkpath(FeatureRoot());
+		file.open(QIODevice::WriteOnly | QIODevice::Truncate);
+		file.close();
+	}
+	QDesktopServices::openUrl(QUrl::fromLocalFile(HostLogPath()));
+}
 
 void NotifyItem(const HistoryItem *item) {
 	if (!item) {

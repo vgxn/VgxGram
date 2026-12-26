@@ -1,12 +1,32 @@
-# Пример плагина VgxGram (Python).
-# Плагин умеет автоответить на триггер «привет»
-# и логировать входящие сообщения.
+# VgxGram: пример плагина.
+# Автоответ на триггер и кнопка-команда в настройках плагинов.
 
-vgx.triggers = {'привет': 'Привет! Это плагин VgxGram.'}
+PLUGIN = {
+    "name": "Приветствие",
+    "version": "1.1",
+    "author": "VgxGram",
+    "description": "Автоответ на слово «привет» и кнопка-команда для тестового сообщения.",
+    "permissions": ["messages"],
+}
+
+TRIGGER = "привет"
+REPLY = "Привет! Это плагин VgxGram."
+
+vgx.triggers = {TRIGGER: REPLY}
 
 
+@vgx.on("message")
 def on_message(event):
-    vgx.log('message: %s' % event.get('text', ''))
+    chat_id = event.get("chat_id")
+    if chat_id is not None:
+        storage["last_chat"] = chat_id
+    vgx.log("message in chat %s" % chat_id)
 
 
-vgx.on('message', on_message)
+@vgx.command("hello", "Поздороваться в последнем чате")
+def hello(event):
+    chat_id = storage.get("last_chat")
+    if chat_id is None:
+        vgx.log("command 'hello': нет чата, где плагин уже видел сообщения")
+        return
+    vgx.send(chat_id, REPLY)
