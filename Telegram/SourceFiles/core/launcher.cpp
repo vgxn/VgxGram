@@ -572,14 +572,11 @@ uint64 Launcher::installationTag() const {
 QByteArray Launcher::instanceHash() const {
 	static const auto Result = [&] {
 		QByteArray h(32, 0);
-		if (customWorkingDir()) {
-			const auto d = QFile::encodeName(
-				QDir(cWorkingDir()).absolutePath());
-			hashMd5Hex(d.constData(), d.size(), h.data());
-		} else {
-			const auto f = QFile::encodeName(cExeDir() + cExeName());
-			hashMd5Hex(f.constData(), f.size(), h.data());
-		}
+		// Key the single-instance lock by the working dir: the profile now
+		// lives in %APPDATA%, so two exes in different folders share it.
+		const auto d = QFile::encodeName(
+			QDir(cWorkingDir()).absolutePath());
+		hashMd5Hex(d.constData(), d.size(), h.data());
 		return h;
 	}();
 	return Result;

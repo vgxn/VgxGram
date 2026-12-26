@@ -338,6 +338,69 @@ bool DebugModeEnabled = false;
 	}
 }
 
+#if defined Q_OS_WIN && !defined Q_OS_WINRT && !defined OS_WIN_STORE && !defined OS_MAC_STORE
+bool CopyTdataRecursive(const QString &from, const QString &to) {
+	QDir source(from);
+	if (!source.exists()) {
+		return true;
+	}
+	if (!QDir().mkpath(to)) {
+		return false;
+	}
+	const auto entries = source.entryInfoList(
+		QDir::NoDotAndDotDot | QDir::AllEntries,
+		QDir::DirsFirst);
+	for (const auto &entry : entries) {
+		const auto target = to + u'/' + entry.fileName();
+		if (entry.isDir()) {
+			if (!CopyTdataRecursive(entry.absoluteFilePath(), target)) {
+				return false;
+			}
+		} else if (!QFile::copy(entry.absoluteFilePath(), target)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// Portable profile next to the exe meant every freshly downloaded VgxGram.exe
+// started logged out with an empty tdata. Keep the profile in %APPDATA% and
+// adopt the portable one next to this exe on the first run.
+QString PersistentWorkingDir() {
+	const auto appData = psAppDataPath();
+	if (appData.isEmpty()) {
+		return cExeDir();
+	}
+	const auto target = QDir(appData).absoluteFilePath(u"tdata"_q);
+	if (!QDir(target).exists()) {
+		const auto portable = cExeDir() + u"tdata"_q;
+		const auto portableDir = QDir(portable);
+		const auto hasData = portableDir.exists()
+			&& !portableDir.entryList(
+				QDir::NoDotAndDotDot | QDir::AllEntries).isEmpty();
+		if (hasData) {
+			QDir().mkpath(appData);
+			if (QDir().rename(portable, target)) {
+				LOG(("Moved portable tdata from '%1' to '%2'").arg(portable, target));
+			} else {
+				// Cross-volume layout: copy next to the target, then swap in.
+				const auto staging = target + u".migrating"_q;
+				QDir(staging).removeRecursively();
+				if (CopyTdataRecursive(portable, staging)
+					&& !QDir(target).exists()
+					&& QDir().rename(staging, target)) {
+					LOG(("Copied portable tdata from '%1' to '%2'").arg(portable, target));
+				} else {
+					QDir(staging).removeRecursively();
+					LOG(("Could not migrate portable tdata from '%1' to '%2'").arg(portable, target));
+				}
+			}
+		}
+	}
+	return appData;
+}
+#endif // Q_OS_WIN && !Q_OS_WINRT && !OS_WIN_STORE && !OS_MAC_STORE
+
 } // namespace
 
 void SetDebugEnabled(bool enabled) {
@@ -362,7 +425,9 @@ void start() {
 
 	LogsData = new LogsDataFields();
 	if (cWorkingDir().isEmpty()) {
-#if (!defined Q_OS_WIN && !defined _DEBUG) || defined Q_OS_WINRT || defined OS_WIN_STORE || defined OS_MAC_STORE
+#if defined Q_OS_WIN && !defined Q_OS_WINRT && !defined OS_WIN_STORE && !defined OS_MAC_STORE
+		cForceWorkingDir(PersistentWorkingDir());
+#elif (!defined Q_OS_WIN && !defined _DEBUG) || defined Q_OS_WINRT || defined OS_WIN_STORE || defined OS_MAC_STORE
 		cForceWorkingDir(psAppDataPath());
 #else // (!Q_OS_WIN && !_DEBUG) || Q_OS_WINRT || OS_WIN_STORE || OS_MAC_STORE
 		cForceWorkingDir(cExeDir());
