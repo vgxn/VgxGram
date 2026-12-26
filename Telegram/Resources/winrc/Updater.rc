@@ -53,10 +53,10 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "VgxGram"
             VALUE "FileDescription", "VgxGram Desktop Updater"
-            VALUE "FileVersion", "7.2.9.0"
+            VALUE "FileVersion", "4.4.4.0"
             VALUE "LegalCopyright", "Copyright (C) 2014-2026"
             VALUE "ProductName", "VgxGram Desktop"
-            VALUE "ProductVersion", "7.2.9.0"
+            VALUE "ProductVersion", "4.4.4.0"
         END
     END
     BLOCK "VarFileInfo"
