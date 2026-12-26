@@ -1,0 +1,31 @@
+# VgxGram
+
+VgxGram is a custom desktop client for Telegram, built for Windows and focused on privacy, convenience and a clean appearance.
+
+[English | [Русский](README-RU.md)]
+
+## Features
+
+- Full ghost mode
+- Messages history
+- Anti-recall
+- Font customization
+- Streamer mode
+- Local Telegram Premium
+- Translator
+- Enhanced appearance
+- Built-in auto-updater via GitHub Releases
+
+## Downloads
+
+### Windows
+
+Prebuilt Windows builds are published in the [Releases](../../releases) tab.
+
+### Build from source
+
+Build instructions are available in [docs](docs/).
+
+## License
+
+This project is licensed under the GNU General Public License v3.0. See [LICENSE](LICENSE) for details.
