@@ -124,8 +124,8 @@ void BuildInstalled(SectionBuilder &builder) {
 		const auto button = builder.addButton({
 			.id = u"vgx/plugin/"_q + file,
 			.title = rpl::single(title),
-			.label = rpl::single(PluginStatusText(info)),
 			.st = &st::settingsButtonNoIcon,
+			.label = rpl::single(PluginStatusText(info)),
 			.toggled = rpl::single(info.enabled),
 		});
 		if (button) {
@@ -233,10 +233,10 @@ void BuildCatalog(SectionBuilder &builder) {
 		builder.addButton({
 			.id = u"vgx/store/"_q + entry.file,
 			.title = rpl::single(title),
+			.st = &st::settingsButtonNoIcon,
 			.label = rpl::single(installed
 				? QString("установлен")
 				: QString("установить")),
-			.st = &st::settingsButtonNoIcon,
 			.onClick = [=] {
 				if (installed) {
 					if (weak) {

@@ -28,9 +28,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
-#include <QNetworkRequest>
+#include <QtNetwork/QNetworkAccessManager>
+#include <QtNetwork/QNetworkReply>
+#include <QtNetwork/QNetworkRequest>
 #include <QProcess>
 #include <QSet>
 #include <QTimer>
@@ -91,11 +91,13 @@ constexpr auto kMaxRedirects = 5;
 }
 
 [[nodiscard]] bool IsSafePluginFile(const QString &name) {
-	if (!name.endsWith(u".py"_q) || name.size() <= 3) {
+	if (!name.endsWith(QStringLiteral(".py")) || name.size() <= 3) {
 		return false;
 	}
-	return !name.contains(u'/'_q) && !name.contains(u'\\'_q)
-		&& !name.contains(u".."_q) && !name.startsWith(u'.'_q);
+	return !name.contains('/')
+		&& !name.contains('\\')
+		&& !name.contains("..")
+		&& !name.startsWith(".");
 }
 
 [[nodiscard]] QNetworkRequest MakeRequest(const QUrl &url) {
@@ -317,8 +319,7 @@ void Start() {
 	process->setStandardErrorFile(HostLogPath());
 	QObject::connect(
 		process,
-		&QProcess::finished,
-		process,
+		QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
 		[](int exitCode, QProcess::ExitStatus) {
 			SetStatus(QStringLiteral("Хост плагинов остановлен (код %1)")
 				.arg(exitCode));
