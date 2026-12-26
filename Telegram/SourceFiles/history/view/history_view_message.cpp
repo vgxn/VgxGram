@@ -5637,15 +5637,19 @@ void Message::itemDataChanged() {
 auto Message::verticalRepaintRange() const -> VerticalRepaintRange {
 	const auto media = this->media();
 	const auto add = media ? media->bubbleRollRepaintMargins() : QMargins();
-	// VgxGram: outgoing bubble stickers may stick a few pixels above.
-	const auto extra = (hasOutLayout()
-		&& AyuSettings::getInstance().messageBubbleStyle()
-			!= MessageBubbleStyle::Default)
+	// VgxGram: styled outgoing bubble decorations stick a few pixels above
+	// the bubble, and the decoration of the next message sticks up into
+	// this message area, so repaint a bit above and below as well - this
+	// keeps the next message decoration from being erased on hover.
+	const auto anyStyle = AyuSettings::getInstance().messageBubbleStyle()
+		!= MessageBubbleStyle::Default;
+	const auto overflow = anyStyle
 		? AyuFeatures::BubbleStyles::DecorationOverflow()
 		: 0;
+	const auto above = (anyStyle && hasOutLayout()) ? overflow : 0;
 	return {
-		.top = -add.top() - extra,
-		.height = height() + add.top() + add.bottom() + extra
+		.top = -add.top() - above,
+		.height = height() + add.top() + add.bottom() + above + overflow
 	};
 }
 

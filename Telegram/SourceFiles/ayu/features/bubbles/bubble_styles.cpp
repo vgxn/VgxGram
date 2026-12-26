@@ -25,7 +25,7 @@ namespace AyuFeatures::BubbleStyles {
 namespace {
 
 // Maximum amount of pixels the style decoration sticks out above the bubble.
-constexpr auto kDecorationOverflow = 26;
+constexpr auto kDecorationOverflow = 10;
 
 struct Palette {
 	QColor bg;
@@ -398,46 +398,44 @@ void PaintOutgoingDecoration(
 			1., -1.);
 	}
 
-	// 3. Characters: the main one sits on the top-left corner, mostly
-	// outside the bubble, a smaller companion on the top-right corner.
-	const auto mainSize = std::clamp((bubble.height() + 10) / 2., 30., 40.);
-	const auto extraSize = std::clamp(mainSize * 0.72, 22., 29.);
-	const auto mainX = bubble.x() - mainSize * 0.72;
-	const auto mainY = bubble.y() - mainSize * 0.58;
-	auto extraX = bubble.right() - extraSize * 0.55;
+	// 3. Characters: the main one sits on the top-left corner, half
+	// overlapping the bubble; a smaller companion on the top-right corner.
+	// Sizes follow the bubble height so they stay compact like in TikTok.
+	const auto mainSize = std::clamp(bubble.height() * 0.80, 16., 26.);
+	const auto extraSize = std::clamp(mainSize * 0.58, 11., 16.);
+	const auto mainX = bubble.x() - mainSize * 0.55;
+	const auto mainY = bubble.y() - mainSize * 0.22;
+	auto extraX = bubble.right() - extraSize * 0.62;
 	if (outerWidth > 0) {
-		extraX = std::min(extraX, outerWidth - extraSize - 2.);
+		extraX = std::min(extraX, outerWidth - extraSize);
 	}
-	const auto extraY = bubble.y() - extraSize * 0.42;
+	const auto extraY = bubble.y() - extraSize * 0.32;
 
 	DrawEmoji(p, colors.emoji, mainX, mainY, mainSize);
 	DrawEmoji(p, colors.extra, extraX, extraY, extraSize);
 
-	// 4. Sparkles between the two characters above the bubble.
-	const auto sparkleBase = QPointF(
-		extraX - 10.,
-		bubble.y() - 6.);
-	const auto sparkle1 = QPointF(sparkleBase.x(), sparkleBase.y());
-	const auto sparkle2 = QPointF(
-		extraX - 22.,
-		bubble.y() - 1.);
-	const auto sparkle3 = QPointF(
-		extraX - 11.,
-		bubble.y() - 15.);
-	const auto starColor = colors.border;
-	auto soft = starColor;
-	soft.setAlphaF(0.85);
+	// 4. Small sparkles just inside the top corners of the frame.
+	const auto sparkleLeft = QPointF(
+		bubble.x() + mainSize * 0.58,
+		bubble.y() + 7.);
+	const auto sparkleRight = QPointF(
+		bubble.right() - extraSize * 0.85,
+		bubble.y() + 8.);
+	const auto gemBottom = QPointF(
+		bubble.right() - 7.,
+		bubble.bottom() - 7.);
+	auto soft = colors.border;
+	soft.setAlphaF(0.80);
+	auto shadow = colors.border;
+	shadow.setAlphaF(0.30);
 	p.setPen(Qt::NoPen);
-	auto shadow = starColor;
-	shadow.setAlphaF(0.35);
-	DrawSparkle(p, sparkle1, 5.2, shadow);
-	DrawSparkle(p, sparkle1, 4.0, soft);
-	DrawSparkle(p, sparkle1, 1.8, colors.sparkle);
-	DrawSparkle(p, sparkle2, 3.0, shadow);
-	DrawSparkle(p, sparkle2, 2.2, soft);
-	DrawSparkle(p, sparkle3, 3.4, shadow);
-	DrawSparkle(p, sparkle3, 2.5, soft);
-	DrawSparkle(p, sparkle3, 1.1, colors.sparkle);
+	DrawSparkle(p, sparkleLeft, 3.2, shadow);
+	DrawSparkle(p, sparkleLeft, 2.4, soft);
+	DrawSparkle(p, sparkleLeft, 1.1, colors.sparkle);
+	DrawSparkle(p, sparkleRight, 2.7, shadow);
+	DrawSparkle(p, sparkleRight, 2.0, soft);
+	DrawSparkle(p, sparkleRight, 0.9, colors.sparkle);
+	DrawDiamond(p, gemBottom, 1.8, soft);
 
 	p.restore();
 }
