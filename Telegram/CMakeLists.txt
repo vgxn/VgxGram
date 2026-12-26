@@ -173,6 +173,10 @@ set(ayugram_files
         ayu/features/proxy/auto_proxy.h
         ayu/ui/settings/settings_proxy.cpp
         ayu/ui/settings/settings_proxy.h
+        ayu/features/plugin/plugin.cpp
+        ayu/features/plugin/plugin.h
+        ayu/ui/settings/settings_plugin.cpp
+        ayu/ui/settings/settings_plugin.h
         ayu/ui/settings/settings_main.cpp
         ayu/ui/settings/settings_main.h
         ayu/ui/settings/settings_other.cpp

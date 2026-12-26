@@ -18,6 +18,7 @@
 #include "ayu/ui/settings/settings_filters.h"
 #include "ayu/ui/settings/settings_general.h"
 #include "ayu/ui/settings/settings_proxy.h"
+#include "ayu/ui/settings/settings_plugin.h"
 #include "ayu/ui/settings/settings_other.h"
 #include "core/version.h"
 #include "settings/settings_builder.h"
@@ -121,6 +122,11 @@ void BuildCategories(SectionBuilder &builder) {
 	builder.addSectionButton({
 		.title = rpl::single(QString("Прокси")),
 		.targetSection = VgxProxy::Id(),
+		.icon = { &st::menuIconNetwork },
+	});
+	builder.addSectionButton({
+		.title = rpl::single(QString("Плагины")),
+		.targetSection = VgxPlugin::Id(),
 		.icon = { &st::menuIconNetwork },
 	});
 	builder.addSectionButton({

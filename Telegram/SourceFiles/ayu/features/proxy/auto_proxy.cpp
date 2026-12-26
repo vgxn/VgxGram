@@ -657,14 +657,15 @@ void OnExtracted(int generation, const ExtractResult &result) {
 	if (generation != s.generation) {
 		return;
 	}
-	if (!AyuSettings::getInstance().autoProxyEnabled()) {
-		return;
-	}
 	if (!result.ok) {
 		Fail(QStringLiteral("распаковка: ") + result.error);
 		return;
 	}
-	Launch(generation);
+	if (AyuSettings::getInstance().autoProxyEnabled()) {
+		Launch(generation);
+	} else {
+		SetStatus(QStringLiteral("Встроенный рантайм готов"));
+	}
 }
 
 void ContinueStartup() {
@@ -684,7 +685,9 @@ void ContinueStartup() {
 	const auto version = RuntimeVersion(view.data, view.size);
 	const auto root = RuntimeRoot();
 	if (RuntimeReady(root, version)) {
-		Launch(s.generation);
+		if (AyuSettings::getInstance().autoProxyEnabled()) {
+			Launch(s.generation);
+		}
 		return;
 	}
 	SetStatus(QStringLiteral("Распаковка встроенного прокси…"));
@@ -716,7 +719,8 @@ void Init() {
 
 void Start() {
 	auto &s = S();
-	if (!AyuSettings::getInstance().autoProxyEnabled()) {
+	if (!AyuSettings::getInstance().autoProxyEnabled()
+		&& !AyuSettings::getInstance().pluginApiEnabled()) {
 		return;
 	}
 	if (s.process || s.poll) {

@@ -404,6 +404,8 @@ public:
 	[[nodiscard]] bool autoProxyEnabled() const { return _autoProxyEnabled.current(); }
 	[[nodiscard]] int autoProxyPort() const { return _autoProxyPort.current(); }
 	[[nodiscard]] QString autoProxySecret() const { return _autoProxySecret.current(); }
+	[[nodiscard]] bool pluginApiEnabled() const { return _pluginApiEnabled.current(); }
+	[[nodiscard]] QString pluginDir() const { return _pluginDir.current(); }
 
 	void setSaveDeletedMessages(bool val);
 	void setSaveMessagesHistory(bool val);
@@ -501,6 +503,8 @@ public:
 	void setAutoProxyEnabled(bool val);
 	void setAutoProxyPort(int val);
 	void setAutoProxySecret(const QString &val);
+	void setPluginApiEnabled(bool val);
+	void setPluginDir(const QString &val);
 
 	[[nodiscard]] rpl::producer<bool> useGlobalGhostModeValue() const { return _useGlobalGhostMode.value(); }
 	[[nodiscard]] rpl::producer<bool> useGlobalGhostModeChanges() const { return _useGlobalGhostMode.changes(); }
@@ -686,6 +690,10 @@ public:
 	[[nodiscard]] rpl::producer<bool> autoProxyEnabledValue() const { return _autoProxyEnabled.value(); }
 	[[nodiscard]] rpl::producer<bool> autoProxyEnabledChanges() const { return _autoProxyEnabled.changes(); }
 	[[nodiscard]] rpl::producer<QString> autoProxySecretValue() const { return _autoProxySecret.value(); }
+	[[nodiscard]] rpl::producer<bool> pluginApiEnabledValue() const { return _pluginApiEnabled.value(); }
+	[[nodiscard]] rpl::producer<bool> pluginApiEnabledChanges() const { return _pluginApiEnabled.changes(); }
+	[[nodiscard]] rpl::producer<QString> pluginDirValue() const { return _pluginDir.value(); }
+	[[nodiscard]] rpl::producer<QString> pluginDirChanges() const { return _pluginDir.changes(); }
 	[[nodiscard]] rpl::producer<bool> vgxAutoUpdateChanges() const { return _vgxAutoUpdate.changes(); }
 
 	friend void to_json(nlohmann::json &j, const AyuSettings &s);
@@ -794,6 +802,8 @@ private:
 	rpl::variable<bool> _autoProxyEnabled = false;
 	rpl::variable<int> _autoProxyPort = 1443;
 	rpl::variable<QString> _autoProxySecret;
+	rpl::variable<bool> _pluginApiEnabled = false;
+	rpl::variable<QString> _pluginDir;
 
 	rpl::variable<bool> _useGlobalGhostMode = true;
 	std::map<uint64, std::unique_ptr<GhostModeAccountSettings>> _ghostAccounts;

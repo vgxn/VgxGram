@@ -12,6 +12,7 @@
 #include "ayu/ayu_worker.h"
 #include "ayu/features/streamer_mode/streamer_mode.h"
 #include "ayu/features/proxy/auto_proxy.h"
+#include "ayu/features/plugin/plugin.h"
 #include "ayu/ui/ayu_logo.h"
 #include "core/application.h"
 #include "features/filters/filters_cache_controller.h"
@@ -1168,6 +1169,19 @@ void AyuSettings::setAutoProxySecret(const QString &val) {
 	save();
 }
 
+void AyuSettings::setPluginApiEnabled(bool val) {
+	if (_pluginApiEnabled.current() == val) return;
+	_pluginApiEnabled = val;
+	save();
+	AyuFeatures::Plugin::OnEnabledChanged();
+}
+
+void AyuSettings::setPluginDir(const QString &val) {
+	if (_pluginDir.current() == val) return;
+	_pluginDir = val;
+	save();
+}
+
 void to_json(nlohmann::json &j, const AyuSettings &s) {
 	auto ghostAccounts = nlohmann::json::object();
 	for (const auto &[key, value] : s._ghostAccounts) {
@@ -1274,6 +1288,8 @@ void to_json(nlohmann::json &j, const AyuSettings &s) {
 		{"autoProxyEnabled", s._autoProxyEnabled.current()},
 		{"autoProxyPort", s._autoProxyPort.current()},
 		{"autoProxySecret", s._autoProxySecret.current()},
+		{"pluginApiEnabled", s._pluginApiEnabled.current()},
+		{"pluginDir", s._pluginDir.current()},
 		{"messageShotSettings", s._messageShotSettings}
 	};
 }
@@ -1388,6 +1404,8 @@ void from_json(const nlohmann::json &j, AyuSettings &s) {
 	s._autoProxyEnabled = j.value("autoProxyEnabled", defaults._autoProxyEnabled.current());
 	s._autoProxyPort = j.value("autoProxyPort", defaults._autoProxyPort.current());
 	s._autoProxySecret = j.value("autoProxySecret", defaults._autoProxySecret.current());
+	s._pluginApiEnabled = j.value("pluginApiEnabled", defaults._pluginApiEnabled.current());
+	s._pluginDir = j.value("pluginDir", defaults._pluginDir.current());
 
 	if (j.contains("messageShotSettings") && j["messageShotSettings"].is_object()) {
 		j["messageShotSettings"].get_to(s._messageShotSettings);
