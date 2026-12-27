@@ -7,6 +7,9 @@
 #include "settings/settings_common.h"
 #include "settings/settings_common_session.h"
 
+class QDragEnterEvent;
+class QDropEvent;
+
 namespace Window {
 class SessionController;
 } // namespace Window
@@ -20,6 +23,10 @@ public:
 		not_null<Window::SessionController*> controller);
 
 	[[nodiscard]] rpl::producer<QString> title() override;
+
+protected:
+	void dragEnterEvent(QDragEnterEvent *e) override;
+	void dropEvent(QDropEvent *e) override;
 
 private:
 	void setupContent();

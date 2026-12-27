@@ -5,9 +5,17 @@
 #include "ayu/features/plugin/plugin.h"
 
 #include "api/api_common.h"
+#include "api/api_editing.h"
 #include "apiwrap.h"
 #include "base/debug_log.h"
+#include "base/unixtime.h"
 #include "boxes/abstract_box.h"
+#include "core/file_utilities.h"
+#include "data/data_document.h"
+#include "data/data_drafts.h"
+#include "data/data_histories.h"
+#include "data/data_media_types.h"
+#include "data/data_message_reaction_id.h"
 #include "data/data_msg_id.h"
 #include "data/data_peer.h"
 #include "data/data_peer_id.h"
@@ -19,12 +27,19 @@
 #include "core/application.h"
 #include "core/version.h"
 #include "history/history_item.h"
+#include "storage/localimageloader.h"
 #include "styles/style_boxes.h"
+#include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
 #include "styles/style_widgets.h"
+#include "ui/chat/attach/attach_prepare.h"
 #include "ui/layers/generic_box.h"
+#include "ui/text/text_entity.h"
 #include "ui/widgets/fields/input_field.h"
+#include "ui/widgets/labels.h"
 #include "ui/widgets/popup_menu.h"
+#include "ui/widgets/scroll_area.h"
+#include "ui/wrap/vertical_layout.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
 
@@ -33,6 +48,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFileDialog>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -42,6 +58,7 @@
 #include <QtNetwork/QNetworkRequest>
 #include <QProcess>
 #include <QSet>
+#include <QThread>
 #include <QTimer>
 #include <QUrl>
 
@@ -279,7 +296,8 @@ void WriteEvent(const QString &json) {
 		+ QString::number(QCoreApplication::applicationPid())
 		+ QStringLiteral(".json");
 	const auto path = EventsDir() + QLatin1Char('/') + name;
-	auto file = QFile(path);
+	const auto temp = path + QStringLiteral(".tmp");
+	auto file = QFile(temp);
 	if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
 		LOG(("Plugin: cannot write event file %1").arg(path));
 		return;
@@ -289,6 +307,13 @@ void WriteEvent(const QString &json) {
 		LOG(("Plugin: short write for %1").arg(path));
 	}
 	file.close();
+	if (QFile::exists(path)) {
+		QFile::remove(path);
+	}
+	if (!QFile::rename(temp, path)) {
+		QFile::remove(temp);
+		LOG(("Plugin: cannot publish event file %1").arg(path));
+	}
 }
 
 void KillProcess() {
@@ -312,19 +337,16 @@ void KillProcess() {
 }
 
 void Stop() {
+	auto &state = S();
+	if (state.process && state.process->state() != QProcess::NotRunning) {
+		// Give plugins a chance to process the 'shutdown' event.
+		nlohmann::json j;
+		j["type"] = "shutdown";
+		WriteEvent(QString::fromStdString(j.dump()));
+		QThread::msleep(450);
+	}
 	KillProcess();
 	SetStatus(QStringLiteral("Плагины выключены"));
-}
-
-void SendRequest(uint64 chatId, const QString &text) {
-	if (const auto window = Core::App().activeWindow()) {
-		if (const auto session = window->maybeSession()) {
-			const auto history = session->data().history(PeerId(PeerIdHelper(chatId)));
-			auto message = Api::MessageToSend(Api::SendAction(history));
-			message.textWithTags = { text, TextWithTags::Tags() };
-			session->api().sendMessage(std::move(message));
-		}
-	}
 }
 
 void ShowToast(const QString &text) {
@@ -408,6 +430,23 @@ void ShowPluginDialog(
 	Ui::show(std::move(box));
 }
 
+void ShowPluginText(const QString &title, const QString &text) {
+	auto box = Box([=](not_null<Ui::GenericBox*> box) {
+		box->setTitle(rpl::single(title.isEmpty()
+			? QStringLiteral("Плагин")
+			: title));
+		box->setWidth(st::boxWidth);
+		const auto label = box->addRow(
+			object_ptr<Ui::FlatLabel>(box, text, st::boxLabel),
+			st::boxRowPadding);
+		label->setSelectable(true);
+		box->addButton(rpl::single(QStringLiteral("Закрыть")), [=] {
+			box->closeBox();
+		});
+	});
+	Ui::show(std::move(box));
+}
+
 void HandleUiRequest(const QByteArray &data) {
 	try {
 		const auto j = nlohmann::json::parse(
@@ -415,6 +454,10 @@ void HandleUiRequest(const QByteArray &data) {
 		const auto kind = QString::fromStdString(j.value("type", std::string()));
 		if (kind == u"toast"_q) {
 			ShowToast(QString::fromStdString(j.value("text", std::string())));
+		} else if (kind == u"result"_q) {
+			ShowPluginText(
+				QString::fromStdString(j.value("title", std::string())),
+				QString::fromStdString(j.value("text", std::string())));
 		} else if (kind == u"dialog"_q) {
 			const auto plugin = QString::fromStdString(
 				j.value("plugin", std::string()));
@@ -441,6 +484,54 @@ void HandleUiRequest(const QByteArray &data) {
 			ShowPluginDialog(plugin, id, title, fields);
 		}
 	} catch (...) {
+	}
+}
+
+[[nodiscard]] Main::Session *ActiveSession() {
+	if (const auto window = Core::App().activeWindow()) {
+		return window->maybeSession();
+	}
+	return nullptr;
+}
+
+[[nodiscard]] HistoryItem *FindPluginItem(
+		Main::Session *session,
+		uint64 chatId,
+		uint64 messageId) {
+	if (!session) {
+		return nullptr;
+	}
+	return session->data().message(
+		PeerId(PeerIdHelper(chatId)),
+		MsgId(messageId));
+}
+
+[[nodiscard]] FullReplyTo BuildPluginReply(
+		not_null<HistoryItem*> item) {
+	auto result = FullReplyTo();
+	result.messageId = item->fullId();
+	result.topicRootId = item->topicRootId();
+	return result;
+}
+
+void SendRequest(uint64 chatId, const QString &text, uint64 replyToId = 0) {
+	if (const auto window = Core::App().activeWindow()) {
+		if (const auto session = window->maybeSession()) {
+			const auto history = session->data().history(
+				PeerId(PeerIdHelper(chatId)));
+			auto action = Api::SendAction(history);
+			if (replyToId) {
+				if (const auto reply = FindPluginItem(
+						session,
+						chatId,
+						replyToId)) {
+					action.replyTo = BuildPluginReply(reply);
+				}
+			}
+			auto message = Api::MessageToSend(std::move(action));
+			message.textWithTags = { text, TextWithTags::Tags() };
+			session->api().sendMessage(std::move(message));
+		}
 	}
 }
 
@@ -471,10 +562,143 @@ void PollSendRequests() {
 		try {
 			const auto jsonText = QString::fromUtf8(data).trimmed().toStdString();
 			const auto j = nlohmann::json::parse(jsonText);
+			const auto action = QString::fromStdString(
+				j.value("action", std::string("send")));
 			const auto chatId = j.value("chat_id", static_cast<uint64>(0));
-			const auto text = QString::fromStdString(
-				j.value("text", std::string()));
-			SendRequest(chatId, text);
+			if (action == u"send"_q) {
+				const auto text = QString::fromStdString(
+					j.value("text", std::string()));
+				const auto replyId = j.value(
+					"reply_to",
+					static_cast<uint64>(0));
+				SendRequest(chatId, text, replyId);
+			} else if (action == u"send_file"_q) {
+				const auto session = ActiveSession();
+				const auto filePath = QString::fromStdString(
+					j.value("path", std::string()));
+				const auto caption = QString::fromStdString(
+					j.value("caption", std::string()));
+				const auto replyId = j.value("reply_to", static_cast<uint64>(0));
+				if (!session || !QFileInfo(filePath).isFile()) {
+					LOG(("Plugin: cannot send file %1").arg(filePath));
+				} else {
+					const auto peerId = PeerId(PeerIdHelper(chatId));
+					const auto history = session->data().history(peerId);
+					auto send = Api::SendAction(history);
+					if (replyId) {
+						if (const auto reply = FindPluginItem(
+								session, chatId, replyId)) {
+							send.replyTo = BuildPluginReply(reply);
+						}
+					}
+					auto prepared = Ui::PreparedList();
+					prepared.files.emplace_back(filePath);
+					prepared.files.back().caption = TextWithTags{
+						caption,
+						TextWithTags::Tags(),
+					};
+					session->api().sendFiles(
+						std::move(prepared),
+						SendMediaType::File,
+						nullptr,
+						std::move(send));
+				}
+			} else if (action == u"edit"_q) {
+				const auto session = ActiveSession();
+				const auto messageId = j.value(
+					"message_id",
+					static_cast<uint64>(0));
+				const auto text = QString::fromStdString(
+					j.value("text", std::string()));
+				const auto item = FindPluginItem(session, chatId, messageId);
+				if (!session || !item) {
+					LOG(("Plugin: edit target not found"));
+				} else if (!item->allowsEdit(base::unixtime::now())) {
+					LOG(("Plugin: message can not be edited"));
+				} else {
+					const auto spoiler = item->media()
+						&& item->media()->hasSpoiler();
+					Api::EditTextMessage(
+						item,
+						TextWithEntities{ text },
+						Data::WebPageDraft(),
+						Api::SendOptions(),
+						[](mtpRequestId) {},
+						[](const QString &error, mtpRequestId) {
+							LOG(("Plugin: edit error: %1").arg(error));
+						},
+						spoiler);
+				}
+			} else if (action == u"delete"_q) {
+				const auto session = ActiveSession();
+				const auto messageId = j.value(
+					"message_id",
+					static_cast<uint64>(0));
+				const auto item = FindPluginItem(session, chatId, messageId);
+				if (!session || !item) {
+					LOG(("Plugin: delete target not found"));
+				} else {
+					const auto itemId = item->fullId();
+					item->history()->owner().histories().deleteMessages(
+						MessageIdsList{ itemId },
+						true);
+				}
+			} else if (action == u"forward"_q) {
+				const auto session = ActiveSession();
+				const auto messageId = j.value(
+					"message_id",
+					static_cast<uint64>(0));
+				const auto toChatId = j.value(
+					"to_chat_id",
+					static_cast<uint64>(0));
+				const auto item = FindPluginItem(session, chatId, messageId);
+				if (!session || !item || !toChatId) {
+					LOG(("Plugin: forward target not found"));
+				} else {
+					const auto history = session->data().history(
+						PeerId(PeerIdHelper(toChatId)));
+					auto action = Api::SendAction(history);
+					action.clearDraft = false;
+					auto draft = Data::ResolvedForwardDraft{
+						.items = { item },
+						.options = Data::ForwardOptions::PreserveInfo,
+					};
+					session->api().forwardMessages(
+						std::move(draft),
+						std::move(action));
+				}
+			} else if (action == u"react"_q) {
+				const auto session = ActiveSession();
+				const auto messageId = j.value(
+					"message_id",
+					static_cast<uint64>(0));
+				const auto emoji = QString::fromStdString(
+					j.value("emoji", std::string()));
+				const auto item = FindPluginItem(session, chatId, messageId);
+				if (!session || !item || emoji.isEmpty()) {
+					LOG(("Plugin: react target not found"));
+				} else if (!item->canReact()
+					&& item->chosenReactions().empty()) {
+					LOG(("Plugin: message can not be reacted"));
+				} else {
+					item->toggleReaction(
+						Data::ReactionId{ emoji },
+						HistoryReactionSource::Selector);
+				}
+			} else if (action == u"mark_read"_q) {
+				const auto session = ActiveSession();
+				const auto messageId = j.value(
+					"message_id",
+					static_cast<uint64>(0));
+				const auto item = FindPluginItem(session, chatId, messageId);
+				if (!session || !item) {
+					LOG(("Plugin: read target not found"));
+				} else {
+					session->data().histories().readInboxTill(item);
+				}
+			} else {
+				LOG(("Plugin: unknown action %1").arg(action));
+			}
 			QFile::remove(path);
 		} catch (...) {
 			QFile::remove(path);
@@ -636,6 +860,10 @@ std::vector<PluginInfo> Installed() {
 				}
 				auto info = PluginInfo();
 				info.file = name;
+				info.id = object.value(u"id"_q).toString();
+				if (info.id.isEmpty()) {
+					info.id = name.chopped(3);
+				}
 				info.name = object.value(u"name"_q).toString();
 				if (info.name.isEmpty()) {
 					info.name = name.chopped(3);
@@ -646,11 +874,25 @@ std::vector<PluginInfo> Installed() {
 				info.error = object.value(u"error"_q).toString();
 				info.enabled = object.value(u"enabled"_q).toBool(true);
 				info.loaded = object.value(u"loaded"_q).toBool(false);
+				info.updateUrl = object.value(u"update_url"_q).toString();
+				info.icon = object.value(u"icon"_q).toString();
+				info.apiVersion = object
+					.value(u"api_version"_q).toInt(1);
+				info.timers = object.value(u"timers"_q).toInt(0);
+				info.errors = object.value(u"errors"_q).toInt(0);
+				info.lastError = object
+					.value(u"last_error"_q).toString();
+				for (const auto &req : object.value(u"requires"_q).toArray()) {
+					info.requirements.push_back(req.toString());
+				}
 				for (const auto &perm : object.value(u"permissions"_q).toArray()) {
 					info.permissions.push_back(perm.toString());
 				}
 				info.permissions = NormalizePermissions(info.permissions);
-				const auto granted = JsonToStringList(grantedObject.value(name));
+				auto granted = JsonToStringList(grantedObject.value(name));
+				if (granted.isEmpty()) {
+					granted = JsonToStringList(object.value(u"granted"_q));
+				}
 				for (const auto &perm : info.permissions) {
 					if (granted.contains(perm)) {
 						info.grantedPermissions.push_back(perm);
@@ -1061,35 +1303,231 @@ void OpenHostLog() {
 	QDesktopServices::openUrl(QUrl::fromLocalFile(HostLogPath()));
 }
 
+void InstallPluginFile(const QString &path) {
+	if (path.isEmpty()) {
+		return;
+	}
+	nlohmann::json j;
+	j["type"] = "install_package";
+	j["path"] = path.toStdString();
+	WriteEvent(QString::fromStdString(j.dump()));
+}
+
+void CheckPluginUpdates(const QString &file) {
+	nlohmann::json j;
+	j["type"] = "check_update";
+	j["plugin"] = IsSafePluginFile(file) ? file.toStdString() : std::string();
+	WriteEvent(QString::fromStdString(j.dump()));
+}
+
+void OpenPluginConsole(const QString &file) {
+	if (!IsSafePluginFile(file)) {
+		return;
+	}
+	auto box = Box([=](not_null<Ui::GenericBox*> box) {
+		box->setTitle(rpl::single(QStringLiteral("Консоль: ") + file));
+		box->setWidth(st::boxWidth);
+		const auto input = box->addRow(
+			object_ptr<Ui::InputField>(
+				box,
+				st::defaultInputField,
+				rpl::single(QStringLiteral("Код Python: event, vgx, storage")),
+				QString()),
+			st::boxRowPadding);
+		box->addButton(rpl::single(QStringLiteral("Выполнить")), [=] {
+			const auto code = input->getLastText();
+			if (code.trimmed().isEmpty()) {
+				return;
+			}
+			nlohmann::json j;
+			j["type"] = "repl";
+			j["plugin"] = file.toStdString();
+			j["code"] = code.toStdString();
+			WriteEvent(QString::fromStdString(j.dump()));
+			input->setText(QString());
+		});
+		box->addButton(rpl::single(QStringLiteral("Закрыть")), [=] {
+			box->closeBox();
+		});
+		box->setFocusCallback([=] {
+			input->setFocusFast();
+		});
+	});
+	Ui::show(std::move(box));
+}
+
+void ShowPluginLog(const QString &file) {
+	auto fileFilter = QString();
+	if (IsSafePluginFile(file)) {
+		fileFilter = file.chopped(3);
+	}
+	auto lines = QStringList();
+	auto input = QFile(HostLogPath());
+	if (input.open(QIODevice::ReadOnly)) {
+		const auto all = QString::fromUtf8(input.readAll())
+			.split(QLatin1Char('\n'));
+		input.close();
+		for (const auto &line : all) {
+			if (line.isEmpty()) {
+				continue;
+			}
+			if (!fileFilter.isEmpty()
+				&& !line.contains(fileFilter, Qt::CaseInsensitive)) {
+				continue;
+			}
+			lines.push_back(line.size() > 800
+				? line.left(800) + QStringLiteral("…")
+				: line);
+		}
+	}
+	constexpr auto kMaxLines = 500;
+	if (lines.size() > kMaxLines) {
+		lines = lines.mid(lines.size() - kMaxLines);
+	}
+	ShowPluginText(
+		file.isEmpty()
+			? QStringLiteral("Лог плагинов")
+			: QStringLiteral("Лог: ") + file,
+		lines.isEmpty()
+			? QStringLiteral("(лог пуст)")
+			: lines.join(QLatin1Char('\n')));
+}
+
 namespace {
 
-nlohmann::json BuildItemJson(const HistoryItem *item, const QString &type) {
-	const auto peer = item->history()->peer;
-	const auto text = item->originalText().text;
-	const auto from = item->from();
-	const auto chatType = peer->isUser()
+QString ChatTypeName(const PeerData *peer) {
+	return peer->isUser()
 		? QStringLiteral("private")
 		: (peer->isChat()
 			? QStringLiteral("group")
 			: (peer->isMegagroup()
 				? QStringLiteral("supergroup")
 				: QStringLiteral("channel")));
+}
+
+QString EntityTypeName(EntityType type) {
+	switch (type) {
+	case EntityType::Url: return QStringLiteral("url");
+	case EntityType::CustomUrl: return QStringLiteral("text_url");
+	case EntityType::Email: return QStringLiteral("email");
+	case EntityType::Hashtag: return QStringLiteral("hashtag");
+	case EntityType::Cashtag: return QStringLiteral("cashtag");
+	case EntityType::Mention: return QStringLiteral("mention");
+	case EntityType::MentionName: return QStringLiteral("mention_name");
+	case EntityType::CustomEmoji: return QStringLiteral("custom_emoji");
+	case EntityType::BotCommand: return QStringLiteral("bot_command");
+	case EntityType::MediaTimestamp: return QStringLiteral("media_timestamp");
+	case EntityType::Phone: return QStringLiteral("phone");
+	case EntityType::BankCard: return QStringLiteral("bank_card");
+	case EntityType::Bold: return QStringLiteral("bold");
+	case EntityType::Semibold: return QStringLiteral("semibold");
+	case EntityType::Italic: return QStringLiteral("italic");
+	case EntityType::Underline: return QStringLiteral("underline");
+	case EntityType::StrikeOut: return QStringLiteral("strike");
+	case EntityType::Code: return QStringLiteral("code");
+	case EntityType::Pre: return QStringLiteral("pre");
+	case EntityType::Blockquote: return QStringLiteral("blockquote");
+	case EntityType::Spoiler: return QStringLiteral("spoiler");
+	case EntityType::Subscript: return QStringLiteral("subscript");
+	case EntityType::Superscript: return QStringLiteral("superscript");
+	case EntityType::Marked: return QStringLiteral("marked");
+	case EntityType::FormattedDate: return QStringLiteral("date");
+	default: return QString::number(static_cast<int>(type));
+	}
+}
+
+QString MediaTypeName(const HistoryItem *item) {
+	const auto media = item->media();
+	if (!media) {
+		return QString();
+	}
+	if (media->photo()) {
+		return QStringLiteral("photo");
+	} else if (media->poll()) {
+		return QStringLiteral("poll");
+	} else if (media->todolist()) {
+		return QStringLiteral("todo");
+	} else if (const auto document = media->document()) {
+		if (document->sticker()) {
+			return QStringLiteral("sticker");
+		} else if (document->isVoiceMessage()) {
+			return QStringLiteral("voice");
+		} else if (document->isVideoMessage()) {
+			return QStringLiteral("video_message");
+		} else if (document->isAnimation() || document->isGifv()) {
+			return QStringLiteral("animation");
+		} else if (document->isVideoFile()) {
+			return QStringLiteral("video");
+		} else if (document->isSong() || document->isAudioFile()) {
+			return QStringLiteral("audio");
+		}
+		return QStringLiteral("document");
+	} else if (media->location()) {
+		return QStringLiteral("location");
+	} else if (media->sharedContact()) {
+		return QStringLiteral("contact");
+	} else if (media->webpage()) {
+		return QStringLiteral("webpage");
+	} else if (media->game()) {
+		return QStringLiteral("game");
+	} else if (media->call()) {
+		return QStringLiteral("call");
+	}
+	return QStringLiteral("media");
+}
+
+nlohmann::json BuildItemJson(const HistoryItem *item, const QString &type) {
+	const auto peer = item->history()->peer;
+	const auto &originalText = item->originalText();
+	const auto from = item->from();
 	nlohmann::json j;
 	j["type"] = type;
 	j["chat_id"] = peer->id.value;
-	j["text"] = text;
+	j["text"] = originalText.text;
 	j["item_id"] = item->id.bare;
 	j["message_id"] = item->id.bare;
 	j["is_channel"] = peer->isChannel();
-	j["chat_type"] = chatType.toStdString();
+	j["chat_type"] = ChatTypeName(peer).toStdString();
 	j["from_id"] = from->id.value;
 	j["from_name"] = from->name().toStdString();
 	j["is_outgoing"] = item->out();
 	j["date"] = item->date();
 	j["has_media"] = (item->media() != nullptr);
+	if (const auto mediaType = MediaTypeName(item); !mediaType.isEmpty()) {
+		j["media_type"] = mediaType.toStdString();
+	}
 	if (const auto replyTo = item->replyToId()) {
 		j["reply_to"] = replyTo.bare;
 	}
+	if (const auto rootId = item->topicRootId()) {
+		j["topic_root_id"] = rootId.bare;
+	}
+	if (!originalText.entities.isEmpty()) {
+		auto entities = nlohmann::json::array();
+		for (const auto &entity : originalText.entities) {
+			auto entry = nlohmann::json::object();
+			entry["type"] = EntityTypeName(entity.type()).toStdString();
+			entry["offset"] = entity.offset();
+			entry["length"] = entity.length();
+			if (!entity.data().isEmpty()) {
+				entry["data"] = entity.data().toStdString();
+			}
+			entities.push_back(std::move(entry));
+		}
+		j["entities"] = std::move(entities);
+	}
+	return j;
+}
+
+nlohmann::json BuildChatJson(const History *history, const QString &type) {
+	const auto peer = history->peer;
+	nlohmann::json j;
+	j["type"] = type;
+	j["chat_id"] = peer->id.value;
+	j["chat_type"] = ChatTypeName(peer).toStdString();
+	j["name"] = peer->name().toStdString();
+	j["is_channel"] = peer->isChannel();
+	j["is_user"] = peer->isUser();
 	return j;
 }
 
@@ -1103,6 +1541,71 @@ void NotifyItem(const HistoryItem *item) {
 		? QStringLiteral("item")
 		: QStringLiteral("message");
 	WriteEvent(QString::fromStdString(BuildItemJson(item, type).dump()));
+}
+
+void NotifyMessage(const HistoryItem *item) {
+	NotifyItem(item);
+}
+
+void NotifyEdited(const HistoryItem *item) {
+	if (!item) {
+		return;
+	}
+	WriteEvent(QString::fromStdString(
+		BuildItemJson(item, u"edit"_q).dump()));
+}
+
+void NotifyDeleted(const HistoryItem *item) {
+	if (!item) {
+		return;
+	}
+	WriteEvent(QString::fromStdString(
+		BuildItemJson(item, u"delete"_q).dump()));
+}
+
+void NotifyReaction(const HistoryItem *item, const QString &emoji) {
+	if (!item) {
+		return;
+	}
+	auto j = BuildItemJson(item, u"reaction"_q);
+	j["emoji"] = emoji.toStdString();
+	auto list = nlohmann::json::array();
+	for (const auto &reaction : item->reactionsWithLocal()) {
+		auto entry = nlohmann::json::object();
+		const auto value = reaction.id.emoji();
+		entry["emoji"] = (value.isEmpty()
+			? QString::number(reaction.id.custom())
+			: value).toStdString();
+		entry["count"] = reaction.count;
+		entry["my"] = reaction.my;
+		list.push_back(std::move(entry));
+	}
+	j["reactions"] = std::move(list);
+	WriteEvent(QString::fromStdString(j.dump()));
+}
+
+void NotifyChatOpened(const History *history) {
+	if (!history) {
+		return;
+	}
+	WriteEvent(QString::fromStdString(
+		BuildChatJson(history, u"chat_open"_q).dump()));
+}
+
+void NotifyChatClosed(const History *history) {
+	if (!history) {
+		return;
+	}
+	WriteEvent(QString::fromStdString(
+		BuildChatJson(history, u"chat_close"_q).dump()));
+}
+
+void NotifyNotification(const HistoryItem *item) {
+	if (!item) {
+		return;
+	}
+	WriteEvent(QString::fromStdString(
+		BuildItemJson(item, u"notification"_q).dump()));
 }
 
 QString SettingValue(

@@ -8,9 +8,13 @@
 #   PLUGIN = {
 #       "name": "...", "version": "1.0", "author": "...",
 #       "description": "...", "permissions": ["messages:read", "messages:send"],
+#       "requires": [], "api_version": 5, "update_url": "",
 #       "settings": [{"key": "mode", "type": "select", "title": "...", ...}],
 #   }
-#   vgx.on('message' | 'item' | 'settings', handler)
+#   vgx.on('message' | 'item' | 'settings' | 'edit' | 'delete' | 'reaction'
+#          | 'chat_open' | 'chat_close' | 'notification' | 'typed_command'
+#          | 'startup' | 'shutdown' | 'my:event', handler)
+#   vgx.emit('my:event', data)          # plugin-to-plugin event bus
 #   vgx.menu(title, handler)           # message context menu item (needs ui)
 #   vgx.dialog(title, fields, handler) # input dialog (needs ui)
 #   vgx.toast(text)                    # toast notification (needs ui)
@@ -18,7 +22,15 @@
 #   vgx.command(name, title)(handler)  /  vgx.command(name, title, handler)
 #   vgx.triggers = {'trigger': 'reply'}
 #   vgx.farm = {'chat_id': ..., 'reply': '...'}
-#   vgx.send(chat_id, text), vgx.reply(event, text), vgx.log(text)
+#   vgx.send(chat_id, text, reply_to=None)
+#   vgx.send_file(chat_id, path, caption='', reply_to=None)
+#   vgx.edit(chat_id, message_id, text), vgx.delete(chat_id, message_id)
+#   vgx.forward(chat_id, message_id, to_chat_id)
+#   vgx.react(chat_id, message_id, emoji), vgx.mark_read(chat_id, message_id)
+#   vgx.reply(event, text), vgx.log(text)
+#   vgx.every(seconds, handler), vgx.after(seconds, handler),
+#   vgx.daily('HH:MM', handler), vgx.schedule(when, handler)
+#   vgx.asset_path(name)               # file from the .vgxplugin package
 #   storage  (per-plugin persistent dict, auto-saved to storage/<plugin>.json)
 #
 # Permissions are granted by the C++ UI in <state-dir>/permissions.json:
@@ -26,16 +38,27 @@
 # Without "messages:send" the plugin cannot send (PermissionError);
 # without "messages:read" message handlers receive events without text
 # and sender metadata.
+#
+# Installed .vgxplugin packages store their manifest in
+# <state-dir>/packages/<id>.json and assets in <plugins>/assets/<id>/.
 
 import argparse
 import ast
+import contextlib
+import hashlib
+import io
 import json
 import os
+import queue
+import re
+import shutil
+import threading
 import time
 import traceback
+import zipfile
 
 
-API_VERSION = 4
+API_VERSION = 5
 
 LEGACY_PERMISSIONS = ['messages:read', 'messages:send']
 
@@ -56,6 +79,11 @@ KNOWN_PERMISSIONS = (
 )
 
 SETTING_TYPES = ('toggle', 'text', 'number', 'color', 'select')
+
+MAX_PACKAGE_SIZE = 5 * 1024 * 1024
+MAX_PACKAGE_FILES = 64
+MAX_PACKAGE_TOTAL = 6 * 1024 * 1024
+AUTO_UPDATE_INTERVAL = 3 * 3600
 
 
 def normalize_permissions(values):
@@ -157,6 +185,40 @@ def normalize_dialog_fields(fields):
 	return result
 
 
+def version_tuple(value):
+	parts = re.findall(r'\d+', str(value or ''))
+	return tuple(int(x) for x in parts[:4]) if parts else (0,)
+
+
+def version_newer(candidate, current):
+	left = version_tuple(candidate)
+	right = version_tuple(current)
+	size = max(len(left), len(right))
+	left = left + (0,) * (size - len(left))
+	right = right + (0,) * (size - len(right))
+	return left > right
+
+
+def next_daily_time(at, now=None):
+	now = time.time() if now is None else now
+	match = re.match(r'^\s*(\d{1,2}):(\d{2})\s*$', str(at))
+	if not match:
+		raise ValueError('время должно быть в формате HH:MM')
+	hour = int(match.group(1))
+	minute = int(match.group(2))
+	if hour > 23 or minute > 59:
+		raise ValueError('время должно быть в формате HH:MM')
+	local = time.localtime(now)
+	candidate = time.mktime((
+		local.tm_year, local.tm_mon, local.tm_mday,
+		hour, minute, 0, 0, 0, -1))
+	if candidate <= now:
+		candidate = time.mktime((
+			local.tm_year, local.tm_mon, local.tm_mday + 1,
+			hour, minute, 0, 0, 0, -1))
+	return candidate
+
+
 class Storage:
 	"""Persistent dict for a single plugin. Changes are saved immediately."""
 
@@ -244,10 +306,18 @@ class PluginAPI:
 		self.message_handlers = []
 		self.item_handlers = []
 		self._settings_handlers = []
+		self._events = {}
 		self._commands = []
 		self._menus = []
+		self._timers = []
+		self._timer_counter = 0
 		self._triggers = {}
 		self._farm = None
+
+	@property
+	def stem(self):
+		name = self.plugin_name
+		return name[:-3] if name.endswith('.py') else name
 
 	def has_permission(self, permission):
 		return self.host.has_permission(self.plugin_name, permission)
@@ -309,18 +379,123 @@ class PluginAPI:
 				self.on(event, fn)
 				return fn
 			return register
-		if event == 'message':
+		name = str(event)
+		if name == 'message':
 			if handler not in self.message_handlers:
 				self.message_handlers.append(handler)
-		elif event == 'item':
+		elif name == 'item':
 			if handler not in self.item_handlers:
 				self.item_handlers.append(handler)
-		elif event == 'settings':
+		elif name == 'settings':
 			if handler not in self._settings_handlers:
 				self._settings_handlers.append(handler)
 		else:
-			raise ValueError('unknown event: %s' % event)
+			handlers = self._events.setdefault(name, [])
+			if handler not in handlers:
+				handlers.append(handler)
 		return handler
+
+	def emit(self, name, data=None, **kwargs):
+		"""Send a custom event to every loaded plugin (including this one)."""
+		event = {
+			'type': str(name),
+			'plugin': self.plugin_name,
+		}
+		if isinstance(data, dict):
+			event.update(data)
+		elif data is not None:
+			event['data'] = data
+		event.update(kwargs)
+		self.host.plugin_emit(self.plugin_name, str(name), event)
+
+	def _register_timer(self, timer, handler):
+		self._timer_counter += 1
+		timer['id'] = self._timer_counter
+		timer['handler'] = handler
+		timer.setdefault('name', getattr(handler, '__name__', 'timer'))
+		timer.setdefault('count', 0)
+		self._timers.append(timer)
+		return handler
+
+	def every(self, seconds, handler=None, name=None):
+		"""Call handler(event) every `seconds` seconds."""
+		interval = max(0.2, float(seconds))
+
+		def register(fn):
+			return self._register_timer({
+				'name': str(name or getattr(fn, '__name__', 'timer')),
+				'every': interval,
+				'once': False,
+				'daily': None,
+				'next': time.time() + interval,
+			}, fn)
+
+		if handler is not None:
+			return register(handler)
+		return register
+
+	def after(self, seconds, handler=None, name=None):
+		"""Call handler(event) once after `seconds` seconds."""
+		delay = max(0.1, float(seconds))
+
+		def register(fn):
+			return self._register_timer({
+				'name': str(name or getattr(fn, '__name__', 'timer')),
+				'every': None,
+				'once': True,
+				'daily': None,
+				'next': time.time() + delay,
+			}, fn)
+
+		if handler is not None:
+			return register(handler)
+		return register
+
+	def daily(self, at, handler=None, name=None):
+		"""Call handler(event) every day at local time 'HH:MM'."""
+		next_run = next_daily_time(at)
+
+		def register(fn):
+			return self._register_timer({
+				'name': str(name or getattr(fn, '__name__', 'daily')),
+				'every': None,
+				'once': False,
+				'daily': str(at),
+				'next': next_run,
+			}, fn)
+
+		if handler is not None:
+			return register(handler)
+		return register
+
+	def schedule(self, when, handler=None, name=None):
+		"""Schedule helper: number = every N seconds, 'HH:MM' = daily."""
+		if isinstance(when, (int, float)):
+			return self.every(when, handler, name)
+		text = str(when).strip()
+		if re.match(r'^\d{1,2}:\d{2}$', text):
+			return self.daily(text, handler, name)
+		seconds = float(text)
+		return self.every(seconds, handler, name)
+
+	def asset_path(self, name):
+		"""Absolute path to a file shipped inside the .vgxplugin package."""
+		self.require('files:plugin')
+		clean = str(name).replace('\\', '/').strip('/')
+		parts = [part for part in clean.split('/') if part]
+		if (
+			not parts
+			or any(part in ('.', '..') or part.startswith('.') for part in parts)
+		):
+			raise ValueError('некорректный путь к ресурсу плагина')
+		base = os.path.abspath(
+			os.path.join(self.host.plugins_dir, 'assets', self.stem))
+		path = os.path.abspath(os.path.join(base, *parts))
+		if not path.startswith(base + os.sep):
+			raise ValueError('некорректный путь к ресурсу плагина')
+		if not os.path.isfile(path):
+			raise FileNotFoundError('ресурс плагина не найден: %s' % name)
+		return path
 
 	def menu(self, title, handler=None, scope='message'):
 		"""Add an item to the message context menu (needs the `ui` permission).
@@ -403,15 +578,74 @@ class PluginAPI:
 			return register(handler)
 		return register
 
-	def send(self, chat_id, text):
+	def _action(self, payload):
 		self.require('messages:send')
-		self.host.write_send_request(self.plugin_name, chat_id, text)
+		self.host.write_request(self.plugin_name, payload)
+
+	def send(self, chat_id, text, reply_to=None):
+		payload = {
+			'action': 'send',
+			'chat_id': chat_id,
+			'text': str(text),
+		}
+		if reply_to is not None:
+			payload['reply_to'] = int(reply_to)
+		self._action(payload)
+
+	def send_file(self, chat_id, path, caption='', reply_to=None):
+		payload = {
+			'action': 'send_file',
+			'chat_id': chat_id,
+			'path': str(path),
+			'caption': str(caption or ''),
+		}
+		if reply_to is not None:
+			payload['reply_to'] = int(reply_to)
+		self._action(payload)
+
+	def edit(self, chat_id, message_id, text):
+		self._action({
+			'action': 'edit',
+			'chat_id': chat_id,
+			'message_id': int(message_id),
+			'text': str(text),
+		})
+
+	def delete(self, chat_id, message_id):
+		self._action({
+			'action': 'delete',
+			'chat_id': chat_id,
+			'message_id': int(message_id),
+		})
+
+	def forward(self, chat_id, message_id, to_chat_id):
+		self._action({
+			'action': 'forward',
+			'chat_id': chat_id,
+			'message_id': int(message_id),
+			'to_chat_id': to_chat_id,
+		})
+
+	def react(self, chat_id, message_id, emoji):
+		self._action({
+			'action': 'react',
+			'chat_id': chat_id,
+			'message_id': int(message_id),
+			'emoji': str(emoji),
+		})
+
+	def mark_read(self, chat_id, message_id):
+		self._action({
+			'action': 'mark_read',
+			'chat_id': chat_id,
+			'message_id': int(message_id),
+		})
 
 	def reply(self, event, text):
 		self.require('messages:send')
 		chat_id = event.get('chat_id') if isinstance(event, dict) else None
 		if chat_id is not None:
-			self.host.write_send_request(self.plugin_name, chat_id, text)
+			self.send(chat_id, text, reply_to=event.get('message_id'))
 
 	def log(self, text):
 		self.host.write_log('[plugin:%s] %s' % (self.plugin_name, text))
@@ -420,7 +654,9 @@ class PluginAPI:
 		"""Hide text and sender data from plugins without messages:read."""
 		if self.has_permission('messages:read'):
 			return event
-		allowed = ('type', 'chat_id', 'item_id', 'message_id', 'is_channel')
+		allowed = (
+			'type', 'chat_id', 'item_id', 'message_id', 'is_channel',
+			'chat_type', 'command', 'name', 'plugin')
 		result = {key: event[key] for key in allowed if key in event}
 		result['text'] = ''
 		return result
@@ -441,6 +677,7 @@ class Host:
 		self.channel_log = channel_log
 		self.log = log
 		self.state_dir = state_dir or os.path.dirname(plugins_dir)
+		self.packages_dir = os.path.join(self.state_dir, 'packages')
 		self.seen_events = set()
 		self.counter = 0
 		self.dialog_counter = 0
@@ -450,6 +687,9 @@ class Host:
 		self.disabled = set()
 		self.permissions = {}
 		self.last_status = None
+		self.emit_depth = 0
+		self.update_results = queue.Queue()
+		self.next_auto_update = time.time() + 20
 
 	def write_log(self, text):
 		if self.log:
@@ -459,19 +699,57 @@ class Host:
 			except OSError:
 				pass
 
-	def write_send_request(self, plugin_name, chat_id, text):
+	def record_error(self, plugin_name, context, exc=None):
+		detail = traceback.format_exc() if exc is not None else str(context)
+		detail = detail.strip()
+		record = self.loaded.get(plugin_name) or self.files.get(plugin_name)
+		if record is not None:
+			record['errors'] = int(record.get('errors', 0)) + 1
+			record['last_error'] = '%s: %s' % (context, detail)
+			record['last_error_time'] = int(time.time())
+		self.write_log('[plugin error] %s: %s: %s' % (
+			plugin_name, context, detail.replace('\n', ' | ')))
+
+	def call_handlers(self, plugin_name, handlers, payload, context):
+		for handler in list(handlers):
+			try:
+				handler(payload)
+			except BaseException as exc:
+				if isinstance(exc, KeyboardInterrupt):
+					raise
+				self.record_error(plugin_name, context, exc)
+
+	# -- requests to C++ ----------------------------------------------------
+
+	def write_request(self, plugin_name, payload):
 		self.counter += 1
-		path = os.path.join(
-			self.send_dir,
-			'req_%d_%d.json' % (os.getpid(), self.counter))
-		with open(path, 'w', encoding='utf-8') as f:
-			json.dump({
-				'plugin': plugin_name,
-				'chat_id': chat_id,
-				'text': text,
-			}, f, ensure_ascii=False)
-			f.write('\n')
-		self.write_log('[audit] %s: send chat=%s' % (plugin_name, chat_id))
+		try:
+			os.makedirs(self.send_dir, exist_ok=True)
+			path = os.path.join(
+				self.send_dir,
+				'req_%d_%d.json' % (os.getpid(), self.counter))
+			data = dict(payload)
+			data['plugin'] = plugin_name
+			tmp = path + '.tmp'
+			with open(tmp, 'w', encoding='utf-8') as f:
+				json.dump(data, f, ensure_ascii=False)
+				f.write('\n')
+			os.replace(tmp, path)
+			self.write_log('[audit] %s: %s %s' % (
+				plugin_name,
+				data.get('action') or 'send',
+				json.dumps({k: v for k, v in data.items()
+					if k not in ('plugin', 'action', 'text')},
+					ensure_ascii=False)))
+		except OSError as exc:
+			self.write_log('[host error] request: %s' % exc)
+
+	def write_send_request(self, plugin_name, chat_id, text):
+		self.write_request(plugin_name, {
+			'action': 'send',
+			'chat_id': chat_id,
+			'text': text,
+		})
 
 	def write_ui_request(self, payload):
 		self.counter += 1
@@ -486,6 +764,13 @@ class Host:
 			os.replace(tmp, path)
 		except OSError as exc:
 			self.write_log('[host error] ui request: %s' % exc)
+
+	def ui_result(self, title, text):
+		self.write_ui_request({
+			'type': 'result',
+			'title': str(title),
+			'text': str(text),
+		})
 
 	def request_dialog(self, plugin_name, title, fields, callback):
 		self.dialog_counter += 1
@@ -601,12 +886,11 @@ class Host:
 				'value': coerced,
 				'values': self.effective_settings(plugin_name),
 			}
-			for handler in list(api._settings_handlers):
-				try:
-					handler(payload)
-				except Exception as exc:
-					self.write_log('[plugin settings error] %s/%s: %s' % (
-						plugin_name, key, exc))
+			self.call_handlers(
+				plugin_name,
+				api._settings_handlers,
+				payload,
+				'settings %s' % key)
 		return True
 
 	def scan_setting_requests(self):
@@ -653,11 +937,11 @@ class Host:
 				continue
 			payload = None if data.get('canceled') else dict(
 				data.get('values') or {})
-			try:
-				callback(payload)
-			except Exception as exc:
-				self.write_log('[plugin dialog error] %s/%s: %s' % (
-					plugin, dialog_id, exc))
+			self.call_handlers(
+				str(plugin),
+				[callback],
+				payload,
+				'dialog %s' % dialog_id)
 
 	# -- event processing ---------------------------------------------------
 
@@ -666,7 +950,13 @@ class Host:
 			names = os.listdir(self.events_dir)
 		except OSError:
 			return
-		for name in sorted(names):
+		def sort_key(name):
+			try:
+				return (os.path.getmtime(
+					os.path.join(self.events_dir, name)), name)
+			except OSError:
+				return (0, name)
+		for name in sorted(names, key=sort_key):
 			if not name.endswith('.json') or name in self.seen_events:
 				continue
 			self.seen_events.add(name)
@@ -678,7 +968,13 @@ class Host:
 				self.write_log('[host error] %s: %s' % (name, exc))
 				self._remove_event(path)
 				continue
-			self.handle_event(event)
+			try:
+				self.handle_event(event)
+			except BaseException as exc:
+				if isinstance(exc, KeyboardInterrupt):
+					raise
+				self.write_log('[host event error] %s: %s' % (
+					name, traceback.format_exc()))
 			self._remove_event(path)
 
 	def _remove_event(self, path):
@@ -695,72 +991,174 @@ class Host:
 		if etype == 'menu':
 			self.handle_menu(event)
 			return
+		if etype == 'repl':
+			self.handle_repl(event)
+			return
+		if etype == 'install_package':
+			self.install_package_file(
+				str(event.get('path') or ''),
+				manual=True)
+			return
+		if etype == 'check_update':
+			self.schedule_update_check(
+				event.get('plugin'),
+				manual=True)
+			return
 		if etype == 'message':
-			if event.get('is_channel') and self.channel_log:
-				try:
-					with open(self.channel_log, 'a', encoding='utf-8') as f:
-						f.write('%s\n' % event.get('text', ''))
-				except OSError:
-					pass
-			text = event.get('text', '')
-			trigger_matched = False
+			self.handle_message_event(event)
+			return
+		if etype == 'item':
 			for name in sorted(self.loaded.keys()):
 				record = self.loaded[name]
 				api = record.get('api') if record.get('loaded') else None
-				if api is None or not api.triggers:
+				if api is None or not api.item_handlers:
 					continue
-				if not api.has_permission('messages:send'):
-					continue
-				for trigger, reply in api.triggers.items():
-					if trigger in text:
-						try:
-							api.send(event.get('chat_id'), reply)
-						except Exception as exc:
-							self.write_log('[plugin trigger error] %s: %s' % (
-								name, exc))
-						trigger_matched = True
-						break
-				if trigger_matched:
+				payload = api.scrub_event(event)
+				self.call_handlers(
+					name,
+					api.item_handlers,
+					payload,
+					'item handler')
+			return
+		if etype in (
+				'edit', 'delete', 'reaction', 'chat_open', 'chat_close',
+				'notification'):
+			self.dispatch_event(str(etype), event, scrub=True)
+			return
+		if etype in ('shutdown',):
+			self.dispatch_event('shutdown', event, scrub=False)
+			return
+		self.dispatch_event(str(etype), event, scrub=False)
+
+	def handle_message_event(self, event):
+		if event.get('is_channel') and self.channel_log:
+			try:
+				with open(self.channel_log, 'a', encoding='utf-8') as f:
+					f.write('%s\n' % event.get('text', ''))
+			except OSError:
+				pass
+		text = event.get('text', '')
+		trigger_matched = False
+		for name in sorted(self.loaded.keys()):
+			record = self.loaded[name]
+			api = record.get('api') if record.get('loaded') else None
+			if api is None or not api.triggers:
+				continue
+			if not api.has_permission('messages:send'):
+				continue
+			for trigger, reply in api.triggers.items():
+				if trigger in text:
+					try:
+						api.send(event.get('chat_id'), reply)
+					except BaseException as exc:
+						if isinstance(exc, KeyboardInterrupt):
+							raise
+						self.record_error(name, 'trigger', exc)
+					trigger_matched = True
 					break
-			farm_api = None
-			for name in sorted(self.loaded.keys()):
-				record = self.loaded[name]
-				api = record.get('api') if record.get('loaded') else None
-				if api is not None and api.farm is not None:
-					farm_api = api
-			if farm_api is not None:
-				try:
-					farm_api.send(
-						farm_api.farm['chat_id'],
-						farm_api.farm['reply'])
-				except Exception as exc:
-					self.write_log('[plugin farm error] %s: %s' % (
-						farm_api.plugin_name, exc))
+			if trigger_matched:
+				break
+		farm_api = None
+		for name in sorted(self.loaded.keys()):
+			record = self.loaded[name]
+			api = record.get('api') if record.get('loaded') else None
+			if api is not None and api.farm is not None:
+				farm_api = api
+		if farm_api is not None:
+			try:
+				farm_api.send(
+					farm_api.farm['chat_id'],
+					farm_api.farm['reply'])
+			except BaseException as exc:
+				if isinstance(exc, KeyboardInterrupt):
+					raise
+				self.record_error(farm_api.plugin_name, 'farm', exc)
+		for name in sorted(self.loaded.keys()):
+			record = self.loaded[name]
+			api = record.get('api') if record.get('loaded') else None
+			if api is None or not api.message_handlers:
+				continue
+			payload = api.scrub_event(event)
+			self.call_handlers(
+				name,
+				api.message_handlers,
+				payload,
+				'message handler')
+		if event.get('is_outgoing') and text.startswith('/'):
+			head = text.split(None, 1)
+			command = head[0][1:].split('@', 1)[0].lower()
+			args = head[1] if len(head) > 1 else ''
+			payload = dict(event)
+			payload['type'] = 'typed_command'
+			payload['command'] = command
+			payload['args'] = args
+			self.dispatch_event(
+				'typed_command',
+				payload,
+				scrub=True)
+
+	def dispatch_event(self, etype, event, scrub=False):
+		if self.emit_depth > 16:
+			self.write_log('[event] recursion limit for %s' % etype)
+			return
+		self.emit_depth += 1
+		try:
 			for name in sorted(self.loaded.keys()):
 				record = self.loaded[name]
 				api = record.get('api') if record.get('loaded') else None
 				if api is None:
 					continue
-				payload = api.scrub_event(event)
-				for handler in list(api.message_handlers):
-					try:
-						handler(payload)
-					except Exception as exc:
-						self.write_log('[plugin handler error] %s: %s' % (
-							name, exc))
-		elif etype == 'item':
-			for name in sorted(self.loaded.keys()):
-				record = self.loaded[name]
-				api = record.get('api') if record.get('loaded') else None
-				if api is None:
+				handlers = api._events.get(etype)
+				if not handlers:
 					continue
-				payload = api.scrub_event(event)
-				for handler in list(api.item_handlers):
+				payload = api.scrub_event(event) if scrub else event
+				self.call_handlers(
+					name,
+					handlers,
+					payload,
+					'event %s' % etype)
+		finally:
+			self.emit_depth -= 1
+
+	def plugin_emit(self, source, name, event):
+		self.dispatch_event(name, event, scrub=False)
+
+	def run_timers(self):
+		now = time.time()
+		for name in sorted(self.loaded.keys()):
+			record = self.loaded[name]
+			api = record.get('api') if record.get('loaded') else None
+			if api is None or not api._timers:
+				continue
+			for timer in list(api._timers):
+				if now < timer.get('next', 0):
+					continue
+				if timer.get('once'):
 					try:
-						handler(payload)
-					except Exception as exc:
-						self.write_log('[plugin handler error] %s: %s' % (
-							name, exc))
+						api._timers.remove(timer)
+					except ValueError:
+						pass
+				elif timer.get('daily'):
+					try:
+						timer['next'] = next_daily_time(
+							timer['daily'], now + 1)
+					except Exception:
+						timer['next'] = now + 3600
+				else:
+					timer['next'] = now + float(timer.get('every') or 1)
+				timer['count'] = int(timer.get('count', 0)) + 1
+				payload = {
+					'type': 'timer',
+					'plugin': name,
+					'name': timer.get('name', 'timer'),
+					'count': timer['count'],
+					'date': int(now),
+				}
+				self.call_handlers(
+					name,
+					[timer['handler']],
+					payload,
+					'timer %s' % timer.get('name', 'timer'))
 
 	def handle_action(self, event):
 		plugin = event.get('plugin')
@@ -772,11 +1170,11 @@ class Host:
 			return
 		for command in api._commands:
 			if command['name'] == name:
-				try:
-					command['handler'](event)
-				except Exception as exc:
-					self.write_log('[plugin command error] %s/%s: %s' % (
-						plugin, name, exc))
+				self.call_handlers(
+					str(plugin),
+					[command['handler']],
+					event,
+					'command %s' % name)
 				return
 		self.write_log('[action] unknown command: %s/%s' % (plugin, name))
 
@@ -792,13 +1190,394 @@ class Host:
 			if item['id'] == item_id:
 				payload = api.scrub_event(event)
 				payload['type'] = 'menu'
-				try:
-					item['handler'](payload)
-				except Exception as exc:
-					self.write_log('[plugin menu error] %s/%s: %s' % (
-						plugin, item_id, exc))
+				self.call_handlers(
+					str(plugin),
+					[item['handler']],
+					payload,
+					'menu %s' % item_id)
 				return
 		self.write_log('[menu] unknown item: %s/%s' % (plugin, item_id))
+
+	def handle_repl(self, event):
+		plugin = event.get('plugin')
+		code = str(event.get('code') or '')
+		record = self.loaded.get(plugin)
+		api = record.get('api') if record and record.get('loaded') else None
+		if not api:
+			self.ui_result('Консоль', 'Плагин не загружен: %s' % plugin)
+			return
+		if not code.strip():
+			self.ui_result('Консоль: %s' % plugin, '(пустой код)')
+			return
+		if len(code) > 16000:
+			self.ui_result('Консоль: %s' % plugin, 'Слишком длинный код')
+			return
+		namespace = record.get('namespace') or {}
+		stdout = io.StringIO()
+		stderr = io.StringIO()
+		error = ''
+		try:
+			with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+				try:
+					value = eval(compile(code, '<plugin console>', 'eval'), namespace)
+					if value is not None:
+						print(repr(value))
+				except SyntaxError:
+					exec(compile(code, '<plugin console>', 'exec'), namespace)
+		except BaseException as exc:
+			if isinstance(exc, KeyboardInterrupt):
+				raise
+			error = traceback.format_exc()
+		parts = []
+		out = stdout.getvalue()
+		err = stderr.getvalue()
+		if out:
+			parts.append(out.rstrip())
+		if err:
+			parts.append('stderr:\n' + err.rstrip())
+		if error:
+			parts.append(error.rstrip())
+		if not parts:
+			parts.append('(пусто)')
+		self.write_log('[repl] %s: %s' % (
+			plugin, code.replace('\n', ' ')[:200]))
+		self.ui_result('Консоль: %s' % plugin, '\n'.join(parts))
+
+	# -- packages and updates ------------------------------------------------
+
+	def safe_arc_name(self, name):
+		text = str(name).replace('\\', '/')
+		if not text or text.startswith('/') or ':' in text or '\x00' in text:
+			return None
+		parts = text.split('/')
+		if any(part in ('', '.', '..') for part in parts):
+			return None
+		for part in parts:
+			if not re.match(r'^[A-Za-z0-9_.\- ]+$', part):
+				return None
+		return text
+
+	def package_fail(self, message, manual=True, silent=False):
+		self.write_log('[package] failed: %s' % message)
+		if manual and not silent:
+			self.write_ui_request({
+				'type': 'toast',
+				'plugin': 'host',
+				'text': 'Не удалось установить плагин: %s' % message,
+			})
+
+	def install_package_file(self, path, manual=True):
+		try:
+			if not path or not os.path.isfile(path):
+				raise ValueError('файл пакета не найден')
+			size = os.path.getsize(path)
+			if size <= 0 or size > MAX_PACKAGE_SIZE:
+				raise ValueError('некорректный размер пакета')
+			with open(path, 'rb') as f:
+				data = f.read(MAX_PACKAGE_SIZE + 1)
+			if len(data) > MAX_PACKAGE_SIZE:
+				raise ValueError('некорректный размер пакета')
+			default_id = os.path.splitext(os.path.basename(path))[0]
+			return self.install_package_bytes(
+				data,
+				default_id=default_id,
+				manual=manual)
+		except Exception as exc:
+			self.package_fail(str(exc), manual)
+			return False
+
+	def install_package_bytes(
+			self,
+			data,
+			default_id=None,
+			expected_id=None,
+			remote_manifest=None,
+			manual=True,
+			silent=False):
+		try:
+			result = self._install_package(
+				data,
+				default_id=default_id,
+				expected_id=expected_id,
+				remote_manifest=remote_manifest)
+		except Exception as exc:
+			self.package_fail(str(exc), manual, silent=silent)
+			return False
+		self.scan_plugins()
+		if manual and not silent:
+			self.write_ui_request({
+				'type': 'toast',
+				'plugin': 'host',
+				'text': 'Плагин %s установлен (v%s)' % (
+					result['name'], result.get('version', '')),
+			})
+		return True
+
+	def _install_package(
+			self,
+			data,
+			default_id=None,
+			expected_id=None,
+			remote_manifest=None):
+		if not data or len(data) > MAX_PACKAGE_SIZE:
+			raise ValueError('некорректный размер пакета')
+		digest = hashlib.sha256(data).hexdigest()
+		try:
+			archive = zipfile.ZipFile(io.BytesIO(data))
+		except Exception:
+			raise ValueError('файл не является zip-архивом .vgxplugin')
+		files = {}
+		with archive:
+			infos = archive.infolist()
+			if len(infos) > MAX_PACKAGE_FILES:
+				raise ValueError('слишком много файлов в пакете')
+			total = 0
+			for info in infos:
+				if info.is_dir():
+					continue
+				clean = self.safe_arc_name(info.filename)
+				if clean is None:
+					raise ValueError(
+						'недопустимый путь в пакете: %s' % info.filename)
+				if info.file_size > 2 * 1024 * 1024:
+					raise ValueError('файл пакета слишком большой')
+				total += info.file_size
+				if total > MAX_PACKAGE_TOTAL:
+					raise ValueError('пакет слишком большой в распакованном виде')
+				files[clean] = archive.read(info)
+		if 'manifest.json' not in files:
+			raise ValueError('в пакете нет manifest.json')
+		if 'plugin.py' not in files:
+			raise ValueError('в пакете нет plugin.py')
+		try:
+			manifest = json.loads(files['manifest.json'].decode('utf-8'))
+		except Exception:
+			raise ValueError('некорректный manifest.json')
+		if not isinstance(manifest, dict):
+			raise ValueError('некорректный manifest.json')
+		plugin_id = str(
+			expected_id or manifest.get('id') or default_id or '').strip()
+		if not re.match(r'^[A-Za-z0-9_-]{1,64}$', plugin_id):
+			raise ValueError('некорректный id плагина')
+		if remote_manifest is not None:
+			expected_hash = str(
+				remote_manifest.get('sha256')
+				or manifest.get('sha256')
+				or '').strip().lower()
+			if not expected_hash:
+				raise ValueError('в манифесте обновления нет sha256')
+			if expected_hash != digest:
+				raise ValueError('sha256 пакета не совпадает')
+		plugin_source = files['plugin.py'].decode('utf-8')
+		manifest = dict(manifest)
+		manifest['id'] = plugin_id
+		manifest['sha256'] = digest
+		if not manifest.get('name'):
+			manifest['name'] = plugin_id
+		if not manifest.get('version'):
+			manifest['version'] = '1.0'
+		os.makedirs(self.plugins_dir, exist_ok=True)
+		target = os.path.join(self.plugins_dir, plugin_id + '.py')
+		tmp = target + '.tmp'
+		with open(tmp, 'w', encoding='utf-8') as f:
+			f.write(plugin_source)
+		os.replace(tmp, target)
+		assets_base = os.path.join(self.plugins_dir, 'assets', plugin_id)
+		if os.path.isdir(assets_base):
+			shutil.rmtree(assets_base, ignore_errors=True)
+		for name, content in files.items():
+			if name in ('manifest.json', 'plugin.py'):
+				continue
+			relative = name[len('assets/'):] if name.startswith(
+				'assets/') else name
+			if not relative or '..' in relative.split('/'):
+				continue
+			base_abs = os.path.abspath(assets_base)
+			dest = os.path.abspath(
+				os.path.join(base_abs, *relative.split('/')))
+			if not dest.startswith(base_abs + os.sep):
+				raise ValueError('недопустимый путь в пакете')
+			os.makedirs(os.path.dirname(dest), exist_ok=True)
+			with open(dest, 'wb') as f:
+				f.write(content)
+		os.makedirs(self.packages_dir, exist_ok=True)
+		manifest_path = os.path.join(self.packages_dir, plugin_id + '.json')
+		tmp = manifest_path + '.tmp'
+		with open(tmp, 'w', encoding='utf-8') as f:
+			json.dump(manifest, f, ensure_ascii=False, indent=2)
+		os.replace(tmp, manifest_path)
+		self.write_log('[package] installed %s v%s sha256=%s' % (
+			plugin_id, manifest.get('version', ''), digest[:16]))
+		record = self.loaded.get(plugin_id + '.py')
+		if record is not None:
+			record['settled'] = False
+		return {
+			'id': plugin_id,
+			'file': plugin_id + '.py',
+			'name': manifest.get('name', plugin_id),
+			'version': manifest.get('version', ''),
+			'sha256': digest,
+		}
+
+	def plugin_update_candidates(self, only=None):
+		result = []
+		token = str(only or '').strip()
+		for name in sorted(self.files.keys()):
+			record = self.files[name]
+			meta = record.get('meta', {})
+			url = str(meta.get('update_url') or '').strip()
+			if not url:
+				continue
+			if token:
+				stem = name[:-3] if name.endswith('.py') else name
+				if token not in (name, stem, meta.get('id'), meta.get('name')):
+					continue
+			result.append((
+				name,
+				url,
+				str(meta.get('version') or ''),
+				meta.get('name') or name))
+		return result
+
+	def schedule_update_check(self, plugin=None, manual=False):
+		candidates = self.plugin_update_candidates(plugin)
+		if not candidates:
+			if manual:
+				text = ('У плагина не указан update_url'
+					if plugin else 'Нет плагинов с update_url')
+				self.write_ui_request({
+					'type': 'toast',
+					'plugin': 'host',
+					'text': text,
+				})
+			return
+		thread = threading.Thread(
+			target=self._update_worker,
+			args=(candidates, manual),
+			daemon=True)
+		thread.start()
+
+	def _update_worker(self, candidates, manual):
+		try:
+			import urllib.request
+		except Exception as exc:
+			self.update_results.put({
+				'kind': 'error',
+				'plugin': 'host',
+				'error': str(exc),
+				'manual': manual,
+			})
+			return
+		for name, url, version, title in candidates:
+			try:
+				if not url.lower().startswith(('https://', 'http://')):
+					raise ValueError('некорректная ссылка update_url')
+				request = urllib.request.Request(
+					url,
+					headers={
+						'User-Agent': 'VgxGram/%d' % API_VERSION,
+						'Cache-Control': 'no-cache',
+					})
+				with urllib.request.urlopen(request, timeout=8) as response:
+					raw = response.read(256 * 1024 + 1)
+				if len(raw) > 256 * 1024:
+					raise ValueError('манифест обновления слишком большой')
+				remote = json.loads(raw.decode('utf-8'))
+				if not isinstance(remote, dict):
+					raise ValueError('некорректный манифест обновления')
+				remote_version = str(remote.get('version') or '').strip()
+				if not remote_version:
+					raise ValueError('в манифесте обновления нет version')
+				if not version_newer(remote_version, version):
+					self.update_results.put({
+						'kind': 'no_update',
+						'plugin': name,
+						'name': remote.get('name') or title,
+						'version': version or remote_version,
+						'manual': manual,
+					})
+					continue
+				download = str(
+					remote.get('download_url')
+					or remote.get('url')
+					or remote.get('package_url')
+					or '').strip()
+				if not download.lower().startswith(('https://', 'http://')):
+					raise ValueError('некорректная ссылка на обновление')
+				request = urllib.request.Request(
+					download,
+					headers={'User-Agent': 'VgxGram/%d' % API_VERSION})
+				with urllib.request.urlopen(request, timeout=15) as response:
+					data = response.read(MAX_PACKAGE_SIZE + 1)
+				if len(data) > MAX_PACKAGE_SIZE:
+					raise ValueError('пакет обновления слишком большой')
+				self.update_results.put({
+					'kind': 'install',
+					'plugin': name,
+					'data': data,
+					'remote': remote,
+					'manual': manual,
+				})
+			except Exception as exc:
+				self.update_results.put({
+					'kind': 'error',
+					'plugin': name,
+					'error': str(exc),
+					'manual': manual,
+				})
+
+	def process_update_results(self):
+		while True:
+			try:
+				item = self.update_results.get_nowait()
+			except queue.Empty:
+				break
+			kind = item.get('kind')
+			plugin = item.get('plugin')
+			manual = bool(item.get('manual'))
+			if kind == 'install':
+				expected = plugin[:-3] if str(plugin).endswith('.py') else plugin
+				remote = item.get('remote') or {}
+				ok = self.install_package_bytes(
+					item.get('data') or b'',
+					expected_id=expected,
+					remote_manifest=remote,
+					manual=manual,
+					silent=not manual)
+				if ok:
+					self.write_ui_request({
+						'type': 'toast',
+						'plugin': 'host',
+						'text': 'Плагин %s обновлён до v%s' % (
+							plugin, remote.get('version', '')),
+					})
+			elif kind == 'no_update':
+				if manual:
+					self.write_ui_request({
+						'type': 'toast',
+						'plugin': 'host',
+						'text': 'Обновлений нет: %s v%s' % (
+							item.get('name') or plugin,
+							item.get('version') or ''),
+					})
+			elif kind == 'error':
+				self.write_log('[update] %s: %s' % (
+					plugin, item.get('error')))
+				if manual:
+					self.write_ui_request({
+						'type': 'toast',
+						'plugin': 'host',
+						'text': 'Ошибка проверки обновлений: %s' % (
+							item.get('error') or 'неизвестно'),
+					})
+
+	def maybe_auto_update(self):
+		now = time.time()
+		if now < self.next_auto_update:
+			return
+		self.next_auto_update = now + AUTO_UPDATE_INTERVAL
+		if self.plugin_update_candidates(None):
+			self.schedule_update_check(None, manual=False)
 
 	# -- plugin loading with hot reload ------------------------------------
 
@@ -822,16 +1601,43 @@ class Host:
 			names = sorted(os.listdir(self.plugins_dir))
 		except OSError:
 			names = []
-		current = set()
-		for name in names:
-			if name.endswith('.py') and not name.startswith('_'):
-				current.add(name)
-				if name in self.disabled:
-					if name in self.loaded:
-						self.unload_plugin(name)
-					self.files[name] = self.read_meta_only(name)
-				else:
-					self.load_or_reload(name)
+		current = sorted(
+			name for name in names
+			if name.endswith('.py') and not name.startswith('_'))
+		order, dep_errors, metas = self.dependency_plan(current)
+		for name in current:
+			if name in self.disabled:
+				self.unload_plugin(name)
+				self.files[name] = self.read_meta_only(name)
+		for name in order:
+			meta = metas.get(name) or self.read_meta(name)
+			if name in dep_errors:
+				self.unload_plugin(name)
+				self.store_failed(
+					name,
+					self.read_source(name),
+					meta,
+					self.granted_for(name),
+					dep_errors[name])
+				continue
+			failed_dep = None
+			for raw in (meta.get('requires') or []):
+				dependency = self.resolve_requirement(raw, current, metas)
+				if dependency and dependency != name:
+					record = self.loaded.get(dependency)
+					if record is None or not record.get('loaded'):
+						failed_dep = dependency
+						break
+			if failed_dep:
+				self.unload_plugin(name)
+				self.store_failed(
+					name,
+					self.read_source(name),
+					meta,
+					self.granted_for(name),
+					'зависимость %s не загружена' % failed_dep)
+				continue
+			self.load_or_reload(name, meta=meta)
 		for name in list(self.loaded.keys()):
 			if name not in current:
 				self.unload_plugin(name)
@@ -851,12 +1657,59 @@ class Host:
 		except OSError:
 			return None
 
-	def read_meta_only(self, name):
-		"""Read manifest of a disabled plugin without executing it."""
+	def read_package_manifest(self, name):
+		stem = name[:-3] if name.endswith('.py') else name
+		path = os.path.join(self.packages_dir, stem + '.json')
+		try:
+			with open(path, 'r', encoding='utf-8') as f:
+				data = json.load(f)
+			if isinstance(data, dict):
+				return data
+		except Exception:
+			pass
+		return None
+
+	def merge_manifest(self, meta, manifest):
+		if not isinstance(manifest, dict):
+			return meta
+		for key in (
+				'name', 'version', 'author', 'description',
+				'update_url', 'icon', 'id', 'sha256'):
+			if manifest.get(key) not in (None, ''):
+				meta[key] = str(manifest.get(key))
+		if 'permissions' in manifest:
+			meta['permissions'] = normalize_permissions(
+				manifest.get('permissions'))
+		if 'settings' in manifest:
+			meta['settings'] = normalize_settings_schema(
+				manifest.get('settings'))
+		if 'requires' in manifest:
+			raw = manifest.get('requires')
+			if isinstance(raw, (list, tuple)):
+				meta['requires'] = [str(x) for x in raw if str(x).strip()]
+			else:
+				meta['requires'] = []
+		if 'api_version' in manifest:
+			try:
+				meta['api_version'] = int(manifest.get('api_version'))
+			except Exception:
+				meta['api_version'] = manifest.get('api_version')
+		return meta
+
+	def read_meta(self, name):
 		source = self.read_source(name)
 		meta = self.default_meta(name)
 		if source:
 			meta.update(self.extract_meta(source, name))
+		manifest = self.read_package_manifest(name)
+		if manifest:
+			meta = self.merge_manifest(meta, manifest)
+		return meta
+
+	def read_meta_only(self, name):
+		"""Read manifest of a disabled plugin without executing it."""
+		source = self.read_source(name)
+		meta = self.read_meta(name)
 		return {
 			'source': source,
 			'meta': meta,
@@ -865,17 +1718,26 @@ class Host:
 			'commands': [],
 			'api': None,
 			'granted': self.granted_for(name),
+			'errors': 0,
+			'last_error': '',
+			'settled': False,
 		}
 
 	def default_meta(self, name):
 		stem = name[:-3] if name.endswith('.py') else name
 		return {
+			'id': stem,
 			'name': stem,
 			'version': '',
 			'author': '',
 			'description': '',
 			'permissions': list(LEGACY_PERMISSIONS),
 			'settings': [],
+			'requires': [],
+			'api_version': 1,
+			'update_url': '',
+			'icon': '',
+			'sha256': '',
 		}
 
 	def extract_meta(self, source, name):
@@ -892,7 +1754,9 @@ class Host:
 					raw = ast.literal_eval(node.value)
 					if not isinstance(raw, dict):
 						continue
-					for key in ('name', 'version', 'author', 'description'):
+					for key in (
+							'name', 'version', 'author', 'description',
+							'update_url', 'icon', 'id', 'sha256'):
 						if raw.get(key):
 							meta[key] = str(raw.get(key))
 					if 'permissions' in raw:
@@ -906,30 +1770,126 @@ class Host:
 							raw.get('settings'))
 					else:
 						meta['settings'] = []
+					if 'requires' in raw:
+						value = raw.get('requires')
+						if isinstance(value, (list, tuple)):
+							meta['requires'] = [
+								str(x) for x in value if str(x).strip()]
+						else:
+							meta['requires'] = []
+					if 'api_version' in raw:
+						try:
+							meta['api_version'] = int(raw.get('api_version'))
+						except Exception:
+							meta['api_version'] = raw.get('api_version')
 		except Exception:
 			pass
 		return meta
 
-	def unload_plugin(self, name):
-		self.loaded.pop(name, None)
+	def resolve_requirement(self, raw, current, metas):
+		token = str(raw or '').strip()
+		if not token:
+			return None
+		candidate = token if token.endswith('.py') else token + '.py'
+		if candidate in current:
+			return candidate
+		for name in current:
+			meta = metas.get(name) or {}
+			stem = name[:-3] if name.endswith('.py') else name
+			if token in (stem, meta.get('id'), meta.get('name')):
+				return name
+		return None
 
-	def load_or_reload(self, name):
+	def dependency_plan(self, current):
+		metas = {name: self.read_meta(name) for name in current}
+		errors = {}
+		order = []
+		state = {}
+
+		def visit(name):
+			status = state.get(name, 0)
+			if status == 2:
+				return True
+			if status == 1:
+				errors[name] = 'циклическая зависимость: %s' % name
+				return False
+			state[name] = 1
+			ok = True
+			for raw in (metas[name].get('requires') or []):
+				dependency = self.resolve_requirement(raw, current, metas)
+				if dependency is None:
+					errors[name] = 'требует плагин %s' % raw
+					ok = False
+					break
+				if dependency == name:
+					continue
+				if dependency in self.disabled:
+					errors[name] = 'зависимость %s выключена' % dependency
+					ok = False
+					break
+				if not visit(dependency):
+					if name not in errors:
+						errors[name] = 'зависимость %s не загружена' % dependency
+					ok = False
+					break
+			state[name] = 2
+			order.append(name)
+			return ok
+
+		for name in sorted(current):
+			visit(name)
+		return order, errors, metas
+
+	def store_failed(self, name, source, meta, granted, message):
+		record = {
+			'source': source or '',
+			'meta': meta,
+			'commands': [],
+			'loaded': False,
+			'error': str(message),
+			'api': None,
+			'granted': granted,
+			'namespace': {},
+			'errors': 0,
+			'last_error': '',
+			'settled': False,
+		}
+		self.loaded[name] = record
+		self.files[name] = record
+
+	def unload_plugin(self, name):
+		record = self.loaded.pop(name, None)
+		if record is None:
+			return
+		if record.get('loaded') and record.get('api') is not None:
+			api = record['api']
+			handlers = list(api._events.get('shutdown') or [])
+			if handlers:
+				self.call_handlers(
+					name,
+					handlers,
+					{'type': 'shutdown', 'plugin': name},
+					'shutdown')
+
+	def load_or_reload(self, name, meta=None):
 		path = os.path.join(self.plugins_dir, name)
 		source = self.read_source(name)
 		if source is None:
-			return
+			return False
 		granted = self.granted_for(name)
-		record = self.loaded.get(name)
+		if meta is None:
+			meta = self.read_meta(name)
+		existing = self.loaded.get(name)
 		if (
-			record is not None
-			and record.get('source') == source
-			and record.get('granted') == granted
+			existing is not None
+			and existing.get('settled')
+			and existing.get('source') == source
+			and existing.get('granted') == granted
+			and existing.get('meta') == meta
 		):
-			return
-		if record is not None:
+			return bool(existing.get('loaded'))
+		if existing is not None:
 			self.unload_plugin(name)
-		meta = self.default_meta(name)
-		meta.update(self.extract_meta(source, name))
 		api = PluginAPI(self, name)
 		storage_path = os.path.join(
 			self.state_dir, 'storage', name[:-3] + '.json')
@@ -941,10 +1901,22 @@ class Host:
 		}
 		error = ''
 		try:
-			exec(compile(source, path, 'exec'), namespace)
-		except Exception as exc:
-			error = '%s: %s' % (type(exc).__name__, exc)
+			api_version = int(meta.get('api_version') or 1)
+		except Exception:
+			api_version = 0
+		if api_version > API_VERSION:
+			error = 'требует API v%s (доступно v%d)' % (
+				meta.get('api_version'), API_VERSION)
 			self.write_log('[plugin load error] %s: %s' % (path, error))
+		else:
+			try:
+				exec(compile(source, path, 'exec'), namespace)
+			except BaseException as exc:
+				if isinstance(exc, KeyboardInterrupt):
+					raise
+				error = '%s: %s' % (type(exc).__name__, exc)
+				self.write_log('[plugin load error] %s: %s' % (path, error))
+				self.write_log(traceback.format_exc())
 		record = {
 			'source': source,
 			'meta': meta,
@@ -953,9 +1925,22 @@ class Host:
 			'error': error,
 			'api': api if not error else None,
 			'granted': granted,
+			'namespace': namespace if not error else {},
+			'errors': 0,
+			'last_error': '',
+			'settled': True,
 		}
 		self.loaded[name] = record
 		self.files[name] = record
+		if not error:
+			handlers = list(api._events.get('startup') or [])
+			if handlers:
+				self.call_handlers(
+					name,
+					handlers,
+					{'type': 'startup', 'plugin': name},
+					'startup')
+		return not error
 
 	# -- status publishing --------------------------------------------------
 
@@ -967,6 +1952,7 @@ class Host:
 			loaded = bool(record.get('loaded'))
 			commands = []
 			menus = []
+			timer_count = 0
 			if loaded:
 				api = record.get('api')
 				if api is not None:
@@ -981,6 +1967,7 @@ class Host:
 							'scope': item['scope'],
 							'title': item['title'],
 						})
+					timer_count = len(api._timers)
 			declared = meta.get('permissions', [])
 			granted = [
 				perm for perm in declared
@@ -988,6 +1975,7 @@ class Host:
 			]
 			plugins.append({
 				'file': name,
+				'id': meta.get('id', name[:-3]),
 				'name': meta.get('name') or name[:-3],
 				'version': meta.get('version', ''),
 				'author': meta.get('author', ''),
@@ -1001,6 +1989,14 @@ class Host:
 				'menus': menus,
 				'settings': meta.get('settings', []),
 				'setting_values': self.effective_settings(name),
+				'requires': meta.get('requires', []),
+				'api_version': meta.get('api_version', 1),
+				'update_url': meta.get('update_url', ''),
+				'icon': meta.get('icon', ''),
+				'sha256': meta.get('sha256', ''),
+				'timers': timer_count,
+				'errors': int(record.get('errors', 0)),
+				'last_error': record.get('last_error', ''),
 			})
 		return {
 			'api': API_VERSION,
@@ -1050,6 +2046,16 @@ def main():
 			host.scan_events()
 			host.scan_setting_requests()
 			host.scan_ui_responses()
-		except Exception:
+			host.run_timers()
+			host.process_update_results()
+			host.maybe_auto_update()
+			host.write_status()
+		except BaseException as exc:
+			if isinstance(exc, KeyboardInterrupt):
+				break
 			host.write_log('[host loop error] %s' % traceback.format_exc())
 		time.sleep(0.2)
+
+
+if __name__ == '__main__':
+	main()

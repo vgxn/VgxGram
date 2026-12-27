@@ -132,6 +132,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "ayu/ayu_settings.h"
+#include "ayu/features/plugin/plugin.h"
 
 
 namespace Window {
@@ -2350,6 +2351,10 @@ void SessionController::setActiveChatEntry(Dialogs::RowDescriptor row) {
 		_activeHistoryLifetime.destroy();
 		wasHistory->setFakeUnreadWhileOpened(false);
 		_invitePeekTimer.cancel();
+		AyuFeatures::Plugin::NotifyChatClosed(wasHistory);
+	}
+	if (nowHistory && nowHistory != wasHistory) {
+		AyuFeatures::Plugin::NotifyChatOpened(nowHistory);
 	}
 	_activeChatEntry = row;
 	if (nowHistory) {
@@ -4138,6 +4143,9 @@ void SessionController::checkHighlightControl(
 }
 
 SessionController::~SessionController() {
+	if (const auto history = _activeChatEntry.current().key.history()) {
+		AyuFeatures::Plugin::NotifyChatClosed(history);
+	}
 	resetFakeUnreadWhileOpened();
 	dropSubsectionTabs();
 }

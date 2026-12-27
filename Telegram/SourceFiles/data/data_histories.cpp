@@ -38,6 +38,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ayu/ayu_settings.h"
 #include "ayu/ayu_worker.h"
 #include "ayu/data/messages_storage.h"
+#include "ayu/features/plugin/plugin.h"
 #include "ayu/utils/telegram_helpers.h"
 
 
@@ -1047,6 +1048,9 @@ void Histories::deleteMessages(const MessageIdsList &ids, bool revoke) {
 	}
 
 	if (!remove.empty()) {
+		for (const auto &item : remove) {
+			AyuFeatures::Plugin::NotifyDeleted(item);
+		}
 		_owner->notifyItemsAboutToBeDestroyed(remove);
 	}
 	for (const auto &item : remove) {

@@ -18,6 +18,13 @@
 #include "ui/wrap/vertical_layout.h"
 #include "window/window_session_controller.h"
 
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QMimeData>
+#include <QUrl>
+
 #include <memory>
 
 namespace Settings {
@@ -38,6 +45,8 @@ QString PluginStatusText(const Plugin::PluginInfo &info) {
 		return QString("требует разрешения");
 	} else if (!info.error.isEmpty()) {
 		return QString("ошибка");
+	} else if (info.errors > 0) {
+		return QString("работает (ошибок: %1)").arg(info.errors);
 	}
 	return info.loaded ? QString("работает") : QString("ожидает");
 }
@@ -95,18 +104,51 @@ void BuildPlugins(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 		},
 	});
 
+	builder.addButton({
+		.id = u"vgx/pluginShowLog"_q,
+		.title = rpl::single(QString("Показать лог в окне")),
+		.st = &st::settingsButtonNoIcon,
+		.onClick = [] {
+			Plugin::ShowPluginLog(QString());
+		},
+	});
+
+	builder.addButton({
+		.id = u"vgx/pluginInstallPackage"_q,
+		.title = rpl::single(QString("Установить .vgxplugin…")),
+		.st = &st::settingsButtonNoIcon,
+		.onClick = [=] {
+			const auto path = QFileDialog::getOpenFileName(
+				nullptr,
+				QString("Выберите пакет плагина"),
+				QString(),
+				QString("Пакеты плагинов (*.vgxplugin);;Все файлы (*.*)"));
+			if (!path.isEmpty()) {
+				Plugin::InstallPluginFile(path);
+				controller->showToast(
+					QString("Установка пакета: ")
+						+ QFileInfo(path).fileName());
+			}
+		},
+	});
+
 	builder.addDividerText(rpl::single(QString(
-		"Плагин — это .py-файл в папке плагинов. Он может декларировать "
-		"PLUGIN = {name, version, author, description, permissions, settings}, "
-		"подписываться на сообщения через vgx.on('message'), отвечать "
-		"через vgx.reply/vgx.send, хранить данные в storage, добавлять "
-		"кнопки-команды через vgx.command(), пункты меню сообщения через "
-		"vgx.menu(), диалоги ввода через vgx.dialog() и тосты через "
-		"vgx.toast(), а также описывать свои настройки полем settings. "
-		"Разрешения из манифеста проверяются: без messages:read плагин "
-		"не видит текст, без messages:send не может отправлять, без ui "
-		"не может добавлять меню, диалоги и тосты. Изменения файлов "
-		"подхватываются без перезапуска.")));
+		"Плагин — это .py-файл или пакет .vgxplugin (zip с manifest.json, "
+		"plugin.py и ресурсами). Он может декларировать PLUGIN = {name, "
+		"version, author, description, permissions, requires, "
+		"api_version, update_url, settings}, подписываться на события "
+		"через vgx.on(): message, item, settings, edit, delete, reaction, "
+		"chat_open, chat_close, notification, typed_command, startup, "
+		"shutdown, timer и собственные события vgx.emit(); отвечать "
+		"через vgx.reply/vgx.send, отправлять файлы vgx.send_file, "
+		"редактировать vgx.edit, удалять vgx.delete, пересылать "
+		"vgx.forward, ставить реакции vgx.react, отмечать прочитанным "
+		"vgx.mark_read; хранить данные в storage; добавлять кнопки "
+		"vgx.command(), пункты меню vgx.menu(), диалоги vgx.dialog(), "
+		"тосты vgx.toast(), таймеры vgx.every/vgx.after/vgx.daily и "
+		"свои настройки полем settings. Пакеты .vgxplugin можно "
+		"перетащить в это окно настроек. Плагины с update_url "
+		"обновляются автоматически (sha256 проверяется).")));
 }
 
 void BuildInstalled(SectionBuilder &builder, AyuSectionBuilder &ayu) {
@@ -152,6 +194,29 @@ void BuildInstalled(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 		if (!info.error.isEmpty()) {
 			details.push_back(QString("Ошибка: ") + info.error);
 		}
+		if (!info.id.isEmpty() && info.id != info.file.chopped(3)) {
+			details.push_back(QString("ID: ") + info.id);
+		}
+		if (info.apiVersion > 1) {
+			details.push_back(
+				QString("API плагина: v%1").arg(info.apiVersion));
+		}
+		if (!info.requirements.isEmpty()) {
+			details.push_back(QString("Зависимости: ")
+				+ info.requirements.join(", "));
+		}
+		if (info.timers > 0) {
+			details.push_back(
+				QString("Активных таймеров: %1").arg(info.timers));
+		}
+		if (info.errors > 0) {
+			details.push_back(
+				QString("Ошибок при работе: %1").arg(info.errors));
+		}
+		if (!info.lastError.isEmpty()) {
+			details.push_back(QString("Последняя ошибка: ")
+				+ info.lastError);
+		}
 		const auto missing = Plugin::MissingPermissions(
 			info.permissions,
 			info.grantedPermissions);
@@ -160,7 +225,43 @@ void BuildInstalled(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 				"Не хватает разрешений: ") + missing.join(", "));
 		}
 		details.push_back(QString("Файл: ") + file);
+		if (!info.updateUrl.isEmpty()) {
+			details.push_back(QString("Обновления: ")
+				+ info.updateUrl);
+		}
 		builder.addDividerText(rpl::single(details.join('\n')));
+
+		builder.addButton({
+			.id = u"vgx/pluginconsole/"_q + file,
+			.title = rpl::single(QString("Консоль Python (REPL)")),
+			.st = &st::settingsButtonNoIcon,
+			.onClick = [=] {
+				Plugin::OpenPluginConsole(file);
+			},
+		});
+		builder.addButton({
+			.id = u"vgx/pluginlog/"_q + file,
+			.title = rpl::single(QString("Лог плагина")),
+			.st = &st::settingsButtonNoIcon,
+			.onClick = [=] {
+				Plugin::ShowPluginLog(file);
+			},
+		});
+		builder.addButton({
+			.id = u"vgx/pluginupdate/"_q + file,
+			.title = rpl::single(QString("Проверить обновление")),
+			.st = &st::settingsButtonNoIcon,
+			.onClick = [=] {
+				if (info.updateUrl.isEmpty()) {
+					controller->showToast(
+						QString("У плагина не указан update_url"));
+					return;
+				}
+				Plugin::CheckPluginUpdates(file);
+				controller->showToast(
+					QString("Проверка обновлений: ") + info.name);
+			},
+		});
 
 		if (!info.permissions.isEmpty()) {
 			builder.addSubsectionTitle(rpl::single(
@@ -372,6 +473,54 @@ void VgxPlugin::setupContent() {
 	const auto content = Ui::CreateChild<Ui::VerticalLayout>(this);
 	build(content, kMeta.build);
 	Ui::ResizeFitChild(this, content);
+	setAcceptDrops(true);
+}
+
+void VgxPlugin::dragEnterEvent(QDragEnterEvent *e) {
+	const auto mime = e->mimeData();
+	if (!mime || !mime->hasUrls()) {
+		e->ignore();
+		return;
+	}
+	for (const auto &url : mime->urls()) {
+		if (url.isLocalFile()
+			&& url.toLocalFile().endsWith(
+				QStringLiteral(".vgxplugin"),
+				Qt::CaseInsensitive)) {
+			e->acceptProposedAction();
+			return;
+		}
+	}
+	e->ignore();
+}
+
+void VgxPlugin::dropEvent(QDropEvent *e) {
+	const auto mime = e->mimeData();
+	if (!mime || !mime->hasUrls()) {
+		e->ignore();
+		return;
+	}
+	auto installed = 0;
+	for (const auto &url : mime->urls()) {
+		if (!url.isLocalFile()) {
+			continue;
+		}
+		const auto path = url.toLocalFile();
+		if (!path.endsWith(
+				QStringLiteral(".vgxplugin"),
+				Qt::CaseInsensitive)) {
+			continue;
+		}
+		Plugin::InstallPluginFile(path);
+		++installed;
+	}
+	if (installed > 0) {
+		controller()->showToast(QString("Установка пакетов: %1")
+			.arg(installed));
+		e->acceptProposedAction();
+	} else {
+		e->ignore();
+	}
 }
 
 Type VgxPluginId() {

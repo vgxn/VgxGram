@@ -31,6 +31,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_document.h"
 #include "data/data_poll.h"
 #include "base/unixtime.h"
+#include "ayu/features/plugin/plugin.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
 #include "core/application.h"
@@ -702,6 +703,7 @@ void System::showGrouped() {
 	if (const auto session = findSession(_lastHistorySessionId)) {
 		if (const auto lastItem = session->data().message(_lastHistoryItemId)) {
 			_waitForAllGroupedTimer.cancel();
+			AyuFeatures::Plugin::NotifyNotification(lastItem);
 			_manager->showNotification({
 				.item = lastItem,
 				.forwardedCount = _lastForwardedCount,
@@ -982,6 +984,7 @@ void System::showNext() {
 				: notify->item->specialNotificationPeer();
 			if ((!reactionNotification || !reaction.empty())
 				&& (!pollVoteNotification || !pollVoteOption.isEmpty())) {
+				AyuFeatures::Plugin::NotifyNotification(notify->item);
 				_manager->showNotification({
 					.item = notify->item,
 					.forwardedCount = forwardedCount,

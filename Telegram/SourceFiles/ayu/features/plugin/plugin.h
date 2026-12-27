@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+class History;
 class HistoryItem;
 
 namespace Ui {
@@ -45,12 +46,20 @@ struct SettingField {
 
 struct PluginInfo {
 	QString file;
+	QString id;
 	QString name;
 	QString version;
 	QString author;
 	QString description;
 	QStringList permissions;
 	QStringList grantedPermissions;
+	QStringList requirements;
+	QString updateUrl;
+	QString icon;
+	int apiVersion = 1;
+	int timers = 0;
+	int errors = 0;
+	QString lastError;
 	QString error;
 	bool enabled = true;
 	bool loaded = false;
@@ -83,6 +92,14 @@ void Restart();
 // with the added item.
 void NotifyItem(const HistoryItem *item);
 void NotifyMessage(const HistoryItem *item);
+
+// Stage 3 events: edits, deletions, reactions, chat focus, notifications.
+void NotifyEdited(const HistoryItem *item);
+void NotifyDeleted(const HistoryItem *item);
+void NotifyReaction(const HistoryItem *item, const QString &emoji);
+void NotifyChatOpened(const History *history);
+void NotifyChatClosed(const History *history);
+void NotifyNotification(const HistoryItem *item);
 
 [[nodiscard]] QString PluginsPath();
 [[nodiscard]] QString StatusPath();
@@ -143,6 +160,12 @@ void SetPluginSetting(
 
 void OpenPluginsFolder();
 void OpenHostLog();
+
+// Stage 3: plugin packages (.vgxplugin), updates, console and log viewer.
+void InstallPluginFile(const QString &path);
+void CheckPluginUpdates(const QString &file = QString());
+void OpenPluginConsole(const QString &file);
+void ShowPluginLog(const QString &file = QString());
 
 [[nodiscard]] const QString &Status();
 [[nodiscard]] rpl::producer<QString> StatusValue();
