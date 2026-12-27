@@ -32,6 +32,7 @@
 #include "data/data_search_controller.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
+#include "ayu/features/bubbles/bubble_styles.h"
 #include "history/history.h"
 #include "history/history_item_components.h"
 #include "history/view/history_view_context_menu.h"
@@ -57,6 +58,8 @@
 #include <array>
 #include <memory>
 #include <utility>
+
+#include "ayu/features/stats/stats.inc"
 
 namespace AyuUi {
 
@@ -268,6 +271,13 @@ void AddAyuGramActions(PeerData *peerData,
 
 	const auto &settings = AyuSettings::getInstance();
 	const auto user = peerData->asUser();
+	if (user && !user->isSelf() && !user->isBot() && !user->isVerifyCodes()) {
+		addCallback(Window::PeerMenuCallback::Args{
+			.text = u"Статистика переписки"_q,
+			.handler = [=] { VgxStats::Show(sessionController,user); },
+			.icon = &st::menuIconStats,
+		});
+	}
 	const auto showFilters = settings.filtersEnabled()
 		&& (!user || user->isBot());
 	const auto saveDeletedMessages = settings.saveDeletedMessages();
@@ -807,18 +817,35 @@ void AddBubbleStyleAction(not_null<Ui::PopupMenu*> menu, HistoryItem *item) {
 		std::pair{ MessageBubbleStyle::Facepalm, "Фейспалм" },
 		std::pair{ MessageBubbleStyle::InLove, "Влюбленный" },
 	};
-	const auto current = AyuSettings::getInstance().messageBubbleStyle();
-	auto submenu = std::make_unique<Ui::PopupMenu>(
-		menu->parentWidget(),
-		menu->st());
-	for (const auto &[style, name] : kStyles) {
-		submenu->addAction(
-			QString::fromUtf8(name),
-			[=] {
-				AyuSettings::getInstance().setMessageBubbleStyle(style);
-			},
-			(style == current) ? &st::mediaPlayerMenuCheck : nullptr);
-	}
+	namespace B = AyuFeatures::BubbleStyles;
+	const auto chat = B::ChatKey(item);
+	auto submenu = std::make_unique<Ui::PopupMenu>(menu->parentWidget(),menu->st());
+	const auto fill = [&](Ui::PopupMenu *target,QString scope,bool out) {
+		const auto current = B::Resolve(scope,out,false);
+		const auto add = [&](QString id,QString label) {
+			target->addAction(label,[=] { B::Select(scope,out,id); },
+				(id == current) ? &st::mediaPlayerMenuCheck : nullptr);
+		};
+		if (!scope.isEmpty()) add(QString(),u"Как во всех чатах"_q);
+		for (const auto &[style,name] : kStyles) {
+			add(QString::number(int(style)),QString::fromUtf8(name));
+		}
+		const auto packs = B::Packs();
+		if (!packs.isEmpty()) target->addSeparator();
+		for (auto i=packs.begin();i!=packs.end();++i) add(i.key(),i.value());
+	};
+	fill(submenu.get(),QString(),true);
+	submenu->addSeparator();
+	const auto group = [&](QString title,QString scope,bool out) {
+		auto child = std::make_unique<Ui::PopupMenu>(menu->parentWidget(),menu->st());
+		fill(child.get(),scope,out);
+		submenu->addAction(title,std::move(child),nullptr);
+	};
+	group(u"Входящие во всех чатах"_q,QString(),false);
+	group(u"В этом чате · исходящие"_q,chat,true);
+	group(u"В этом чате · входящие"_q,chat,false);
+	submenu->addSeparator();
+	submenu->addAction(u"Импорт .vgxbubble…"_q,[] { B::Import(); });
 	const auto action = menu->addAction(
 		u"Стиль пузыря"_q,
 		std::move(submenu),

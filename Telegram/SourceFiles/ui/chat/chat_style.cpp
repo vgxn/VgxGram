@@ -8,7 +8,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/chat/chat_style.h"
 
 #include "ayu/ayu_settings.h"
-#include "ayu/features/bubbles/bubble_styles.h"
 
 #include "ui/chat/chat_theme.h"
 #include "ui/image/image_prepare.h" // ImageRoundRadius
@@ -764,10 +763,6 @@ void ChatStyle::assignPalette(not_null<const style::palette*> palette) {
 	updateDarkValue();
 	++_paletteVersion;
 
-	_bubblePaletteBase = save();
-	_appliedBubbleStyle = int(AyuSettings::getInstance().messageBubbleStyle());
-	AyuFeatures::BubbleStyles::Apply(*this);
-
 	_paletteChanged.fire({});
 }
 
@@ -789,20 +784,6 @@ const CornersPixmaps &ChatStyle::serviceBgCornersInverted() const {
 }
 
 const MessageStyle &ChatStyle::messageStyle(bool outbg, bool selected) const {
-	// VgxGram: re-apply the selected bubble palette when it changes at runtime.
-	const auto wantedStyle = int(AyuSettings::getInstance().messageBubbleStyle());
-	if (wantedStyle != _appliedBubbleStyle) {
-		_appliedBubbleStyle = wantedStyle;
-		if (!_bubblePaletteBase.isEmpty()) {
-			const_cast<ChatStyle*>(this)->load(_bubblePaletteBase);
-		}
-		AyuFeatures::BubbleStyles::Apply(
-			const_cast<ChatStyle&>(*this));
-		for (auto &messageStyle : _messageStyles) {
-			messageStyle.msgBgCornersSmall = {};
-			messageStyle.msgBgCornersLarge = {};
-		}
-	}
 	auto &result = messageStyleRaw(outbg, selected);
 	EnsureCorners(
 		result.msgBgCornersSmall,

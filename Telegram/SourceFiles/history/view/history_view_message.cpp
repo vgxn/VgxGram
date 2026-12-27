@@ -75,6 +75,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 // AyuGram includes
 #include "ayu/ayu_settings.h"
 #include "ayu/features/bubbles/bubble_styles.h"
+#include "ui/style/style_core_scale.h"
 #include "ayu/features/filters/filters_controller.h"
 #include "ayu/features/message_shot/message_shot.h"
 #include "styles/style_ayu_icons.h"
@@ -1706,9 +1707,15 @@ void Message::refreshTopicButton() {
 	}
 }
 
+namespace BubbleV2 = AyuFeatures::BubbleStyles;
+
 int Message::marginTop() const {
 	auto result = 0;
 	if (!isHidden()) {
+		if (drawBubble()
+			&& BubbleV2::Resolve(BubbleV2::ChatKey(data()),hasOutLayout()) != u"0"_q) {
+			result += style::ConvertScale(11);
+		}
 		if (isAttachedToPrevious()) {
 			result += st::msgMarginTopAttached;
 		} else {
@@ -1740,6 +1747,10 @@ int Message::marginBottom() const {
 		return 0;
 	}
 	auto result = st::msgMargin.bottom();
+	if (drawBubble()
+		&& BubbleV2::Resolve(BubbleV2::ChatKey(data()),hasOutLayout()) != u"0"_q) {
+		result += style::ConvertScale(8);
+	}
 	if (const auto service = Get<ServicePreMessage>()) {
 		if (service->below) {
 			result += service->height;
@@ -1751,7 +1762,15 @@ int Message::marginBottom() const {
 	return result;
 }
 
-void Message::draw(Painter &p, const PaintContext &context) const {
+void Message::draw(Painter &p, const PaintContext &original) const {
+	const auto frameId = (drawBubble())
+		? BubbleV2::Resolve(BubbleV2::ChatKey(data()),hasOutLayout()) : u"0"_q;
+	auto themed = std::optional<PaintContext>();
+	if (frameId != u"0"_q) {
+		themed.emplace(original);
+		themed->st = BubbleV2::PaletteForMessage(original.st,frameId,original.outbg);
+	}
+	const auto &context = themed ? *themed : original;
 	auto g = countGeometry();
 	if (g.width() < 1) {
 		return;
@@ -1928,6 +1947,7 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 	}
 
 	if (context.highlightPathCache) {
+		original.highlightInterpolateTo = g;
 		context.highlightInterpolateTo = g;
 		context.highlightPathCache->clear();
 	}
@@ -1963,7 +1983,14 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 				}
 			}
 		}
-		if (!richPageGaps.empty()) {
+		const auto styledFrame = frameId != u"0"_q && !rich;
+		if (styledFrame && !mediaDisplayed) {
+			BubbleV2::PaintFrame(p,g,frameId,context.selected(),
+				context.paused || On(PowerSaving::kEmojiStatus),
+				this,[weak = base::make_weak(const_cast<Message*>(this))] {
+					if (const auto view = weak.get()) view->repaint();
+				});
+		} else if (!richPageGaps.empty()) {
 			if (!rich->tornEdges) {
 				rich->tornEdges = std::make_unique<Ui::TornEdgeCache>();
 			}
@@ -2230,18 +2257,17 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 		if (media) {
 			media->paintBubbleFireworks(p, g, context.now);
 		}
-
-		// VgxGram: TikTok-style theme frame and corner stickers of the
-		// outgoing bubble (painted last, over the message content).
-		if (context.outbg
-			&& !context.selected()
-			&& context.skipDrawingParts
-				== PaintContext::SkipDrawingParts::None) {
-			AyuFeatures::BubbleStyles::PaintOutgoingDecoration(
-				p,
-				g,
-				simple.rounding,
-				width());
+		if (styledFrame && mediaDisplayed && !context.selected()
+			&& context.skipDrawingParts == PaintContext::SkipDrawingParts::None) {
+			// Preserve thumbnails, captions and playback controls. Only the rim
+			// and the ornaments outside the media content may be drawn here.
+			p.save();
+			const auto extra = BubbleV2::DecorationOverflow();
+			const auto line = style::ConvertScale(2);
+			p.setClipRegion(QRegion(g.adjusted(-extra,-extra,extra,extra))
+				.subtracted(QRegion(g.adjusted(line,line,-line,-line))),Qt::IntersectClip);
+			BubbleV2::PaintFrame(p,g,frameId,false,true,this,[] {});
+			p.restore();
 		}
 	} else if (media && media->isDisplayed()) {
 		p.translate(g.topLeft());
@@ -5637,16 +5663,10 @@ void Message::itemDataChanged() {
 auto Message::verticalRepaintRange() const -> VerticalRepaintRange {
 	const auto media = this->media();
 	const auto add = media ? media->bubbleRollRepaintMargins() : QMargins();
-	// VgxGram: styled outgoing bubble decorations stick a few pixels above
-	// the bubble, and the decoration of the next message sticks up into
-	// this message area, so repaint a bit above and below as well - this
-	// keeps the next message decoration from being erased on hover.
-	const auto anyStyle = AyuSettings::getInstance().messageBubbleStyle()
-		!= MessageBubbleStyle::Default;
-	const auto overflow = anyStyle
-		? AyuFeatures::BubbleStyles::DecorationOverflow()
-		: 0;
-	const auto above = (anyStyle && hasOutLayout()) ? overflow : 0;
+	const auto overflow = (drawBubble() && BubbleV2::Resolve(
+		BubbleV2::ChatKey(data()),hasOutLayout()) != u"0"_q)
+		? BubbleV2::DecorationOverflow() : 0;
+	const auto above = overflow;
 	return {
 		.top = -add.top() - above,
 		.height = height() + add.top() + add.bottom() + above + overflow

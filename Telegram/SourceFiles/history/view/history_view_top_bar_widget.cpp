@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_top_bar_widget.h"
 
+#include "ayu/features/stats/stats.h"
+#include "history/history_item.h"
 #include "history/history.h"
 #include "history/view/history_view_send_action.h"
 #include "boxes/add_contact_box.h"
@@ -142,6 +144,13 @@ TopBarWidget::TopBarWidget(
 , _admins(this, st::topBarAdmins)
 , _titlePeerText(st::windowMinWidth / 3)
 , _onlineUpdater([=] { updateOnlineDisplay(); }) {
+	VgxStats::Changed() | rpl::on_next([=] {
+		_titleNameVersion = 0;
+		update();
+	},lifetime());
+	session().data().newItemAdded() | rpl::on_next([=](not_null<HistoryItem*> item) {
+		VgxStats::Observe(item);
+	},lifetime());
 	setAttribute(Qt::WA_OpaquePaintEvent);
 
 	_clear->setTextTransform(Ui::RoundButtonTextTransform::ToUpper);
@@ -691,7 +700,7 @@ void TopBarWidget::paintTopBar(Painter &p) {
 			_titleNameVersion = namePeer->nameVersion();
 			_title.setText(
 				st::msgNameStyle,
-				TopBarNameText(namePeer, _activeChat),
+				TopBarNameText(namePeer, _activeChat) + VgxStats::Badge(namePeer),
 				Ui::NameTextOptions());
 		}
 		if (const auto info = namePeer->botVerifyDetails()) {

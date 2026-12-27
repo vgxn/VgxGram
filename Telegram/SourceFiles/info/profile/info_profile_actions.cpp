@@ -110,6 +110,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_info.h"
 #include "styles/style_info_profile_actions.h"
 #include "styles/style_layers.h"
+#include "ayu/features/stats/stats.h"
 #include "styles/style_menu_icons.h"
 #include "styles/style_settings.h" // settingsButtonRightSkip.
 #include "styles/style_window.h" // mainMenuToggleFourStrokes.
@@ -3324,6 +3325,11 @@ void ActionsFiller::addJoinChannelAction(
 }
 
 void ActionsFiller::fillUserActions(not_null<UserData*> user) {
+	if (!user->isSelf() && !user->isBot() && !user->isVerifyCodes()) {
+		const auto controller = _controller->parentController();
+		AddActionButton(_wrap,rpl::single(u"Статистика переписки"_q),
+			rpl::single(true),[=] { VgxStats::Show(controller,user); },&st::menuIconStats);
+	}
 	if (user->isBot()) {
 		addAffiliateProgram(user);
 		addBalanceActions(user);

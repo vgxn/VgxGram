@@ -7,6 +7,9 @@
 #include "ui/chat/message_bubble.h"
 
 class QPainter;
+class HistoryItem;
+#include <QtCore/QMap>
+#include <functional>
 
 namespace Ui {
 class ChatStyle;
@@ -14,22 +17,15 @@ class ChatStyle;
 
 namespace AyuFeatures::BubbleStyles {
 
-// Applies the configured outgoing bubble palette to an already finalized
-// chat style. Incoming bubbles keep the theme colors.
-void Apply(Ui::ChatStyle &style);
-
-// How many pixels the style decoration may paint above the bubble top
-// (used to extend the repaint area of a message).
-[[nodiscard]] int DecorationOverflow();
-
-// Paints the theme frame and corner stickers of a styled outgoing bubble:
-// a rounded border with corner ornaments, the main character on the top-left
-// corner, a small companion on the top-right corner and sparkles.
-// Coordinates are message-local, `bubble` is the bubble rectangle.
-void PaintOutgoingDecoration(
-	QPainter &p,
-	const QRect &bubble,
-	const Ui::BubbleRounding &rounding,
-	int outerWidth);
+QString ChatKey(const HistoryItem *item);
+QString Resolve(const QString &chat,bool outgoing,bool inherit = true);
+void Select(const QString &chat,bool outgoing,const QString &id);
+QMap<QString,QString> Packs();
+void Import();
+rpl::producer<> Changes();
+const Ui::ChatStyle *PaletteForMessage(const Ui::ChatStyle *base,const QString &id,bool outgoing);
+void PaintFrame(QPainter &p,const QRect &bubble,const QString &id,bool selected,
+	bool paused,const void *owner,std::function<void()> repaint);
+int DecorationOverflow();
 
 } // namespace AyuFeatures::BubbleStyles

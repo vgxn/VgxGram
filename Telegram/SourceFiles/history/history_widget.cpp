@@ -218,6 +218,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QMimeData>
 
 // AyuGram includes
+#include "ayu/features/bubbles/bubble_styles.h"
 #include "ayu/ayu_settings.h"
 #include "ayu/features/filters/filters_cache_controller.h"
 #include "ayu/utils/telegram_helpers.h"
@@ -3494,7 +3495,9 @@ void HistoryWidget::showHistory(
 			refreshJoinChannelText();
 		}
 
-		controller()->adaptive().changes(
+		rpl::merge(
+			controller()->adaptive().changes() | rpl::to_empty,
+			AyuFeatures::BubbleStyles::Changes()
 		) | rpl::on_next([=] {
 			_history->forceFullResize();
 			if (_migrated) {

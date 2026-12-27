@@ -96,11 +96,7 @@ void PaintBubbleGeneric(
 	}
 
 	const auto &settings = AyuSettings::getInstance();
-	// VgxGram: styled outgoing bubbles look like TikTok frames without a
-	// tail, so the rounded border matches the bubble shape.
-	const auto styledOutgoing = args.outbg
-		&& settings.messageBubbleStyle() != MessageBubbleStyle::Default;
-	if (settings.removeMessageTail() || styledOutgoing) {
+	if (settings.removeMessageTail()) {
 		if (bottomWithTailLeft == Corner::Tail) {
 			bottomWithTailLeft = Corner::Large;
 		}
