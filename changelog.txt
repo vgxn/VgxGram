@@ -1,45 +1,45 @@
 VgxGram Desktop 4.4.6 (27.12.26)
 
-## Статистика переписки и серии общения
+## Chat statistics and streaks
 
-Откройте профиль собеседника или меню личного чата и выберите «Статистика переписки». Функция доступна для диалогов между людьми.
+Open a contact's profile or the chat menu and select **Chat statistics**. This feature is available in one-to-one conversations with other people.
 
-- Сначала загружаются до 100 последних записей. Кнопка «Вся история» запрашивает остальные страницы. Загрузку можно приостановить, продолжить или повторить после ошибки. Закрытие панели останавливает запросы.
-- Счётчики показывают, сколько сообщений отправил каждый участник, сколько было активных дней и на какую дату пришёлся пик общения.
-- На тепловой карте видны последние 20 недель. Графики показывают распределение по часам и за 12 месяцев. Отдельно подсчитываются сообщения с 00:00 до 06:00 по местному времени.
-- Среднее время ответа считается при смене автора. Пауза от шести часов начинает новую беседу. Панель показывает, кто чаще пишет первым.
-- Добавлены счётчики фото, видео, стикеров и голосовых, общая длительность голосовых, длина самого длинного текста и частые слова, эмодзи и стикеры.
-- День идёт в серию, когда оба участника отправили хотя бы по одному сообщению. Вчерашняя серия сохраняется до конца сегодняшнего дня. В панели видны текущая серия, рекорд и чей ответ ещё нужен.
-- После открытия статистики рядом с именем появляется огонёк с длиной активной серии. Знак «+» означает, что серия может быть длиннее загруженной выборки. Огонёк можно скрыть отдельно для каждого чата.
+- The panel starts with up to 100 recent entries. Select **Full history** to load older messages in batches. You can pause, resume or retry after an error. Closing the panel stops the requests.
+- See how many messages each person sent, how many days you chatted and which day was busiest.
+- Explore a 20-week activity heatmap, an hourly breakdown and a chart covering the past 12 months. The panel also counts messages sent between midnight and 6 a.m. local time.
+- Average reply time measures the gap between messages when the sender changes. A gap of six hours or more starts a new conversation. The panel shows who started more conversations.
+- View photo, video, sticker and voice message counts, total voice message duration, the length of the longest message and the most frequent words, emoji and sticker labels.
+- A day counts toward your streak when both people send at least one message. Yesterday's streak stays active until the end of today. The panel shows your current streak, your record and whose reply is still needed.
+- After you open statistics, a flame and the active streak length appear beside the contact's name. A plus sign means the streak may extend beyond the loaded history. You can hide the flame separately for each chat.
 
-Расчёт выполняется на устройстве по доступной истории Telegram. Служебные события исключаются. Модуль не создаёт отдельный архив текстов. После перезапуска для расчёта серии снова откройте статистику. До полной загрузки показатели относятся к выборке.
+VgxGram calculates statistics on your device using available Telegram history. It excludes service messages and does not create a separate archive of message text. Until loading finishes, figures reflect only the entries loaded so far. After restarting VgxGram, reopen statistics to recalculate the streak.
 
-## Bubble Engine 2.0 · Beta
+## Bubble Engine 2.0 (Beta)
 
-Откройте контекстное меню сообщения → «Стиль пузыря». Выбор применяется сразу, без отдельного окна.
+Right-click a message and open **Bubble style**. Changes take effect immediately in the existing submenu.
 
-- Переработаны восемь встроенных оформлений. Исправлен пересчёт высоты сообщений при смене стиля, в том числе смещение текста у утёнка.
-- Входящие и исходящие сообщения настраиваются отдельно. Для конкретного чата можно выбрать собственное оформление. «Как во всех чатах» возвращает общие настройки, «По умолчанию» — стандартный стиль темы.
-- Рамки растягиваются по девяти участкам с сохранением формы углов. У вложений оформление ограничено краями, чтобы не перекрывать содержимое и управление.
-- Добавлен импорт файлов .vgxbubble со встроенными PNG, WebP и простыми SVG. Поддерживаются фон, рамка, цвета текста, времени и ссылок, четыре угловых украшения и их плавное движение на текстовых сообщениях.
-- Для примера скачайте Fox.vgxbubble из файлов релиза. Выберите «Импорт .vgxbubble…», затем снова откройте меню и выберите «Лисья поляна».
-- Поддерживается до 16 пакетов с уникальными именами. Максимальный размер пакета — 4 МиБ, одного изображения — 512 КиБ и 512 × 512 пикселей. WebP используется как статичный кадр.
+- Redesigned all eight built-in styles. Fixed message height calculations when switching styles, including misaligned text in the Duck and Frog style.
+- Set separate styles for incoming and outgoing messages. Override either direction for individual chats. Choose **Use global settings** to inherit your preferences or **Default** to use the theme's standard bubbles.
+- Nine-slice scaling keeps corners intact as frames resize. Decorations stay along the edges of attachments to keep content and controls visible.
+- Import .vgxbubble packs with embedded PNG, WebP and simple SVG images. Customize backgrounds, frames, text, timestamps, links and all four corners. Corner decorations can move gently on text messages.
+- To try the sample, download Fox.vgxbubble from the release assets, select **Import .vgxbubble**, then reopen the submenu and select the new fox style.
+- Import up to 16 uniquely named packs. Each pack can be up to 4 MiB. Each image can be up to 512 KiB and 512 × 512 pixels. WebP images use a single static frame.
 
-## Плагины · API v5 · Beta
+## Plugins (API v5, Beta)
 
-- Добавлены запрос и отзыв разрешений на сообщения, чаты, сеть, файлы, буфер обмена и интерфейс. Расширено журналирование действий. Устанавливайте плагины только из доверенных источников.
-- Обработчики получают больше сведений о сообщении, отправителе, типе чата, ответах и вложениях. Добавлены события редактирования, удаления, реакций, открытия и закрытия чата, показа уведомлений, запуска и завершения работы.
-- Плагины могут описывать настройки, добавлять действия в контекстное меню сообщений, показывать диалоги и краткие уведомления, использовать таймеры и выполнять действия с сообщениями.
-- Добавлены пакеты .vgxplugin, ресурсы и зависимости. Обновлены примеры и документация API. Исправлены размещение файлов состояния хоста и запись сообщений в UTF-8.
+- Plugins can request permissions for messages, chats, network access, files, the clipboard and the interface. You can revoke permissions and review expanded activity logs. Only install plugins from trusted sources.
+- Event handlers receive more information about messages, senders, chat types, replies and attachments. New events cover edits, deletions, reactions, opening and closing chats, notifications, startup and shutdown.
+- Plugins can define settings, add message context menu actions, display dialogs and toast notifications, use timers and perform message actions.
+- Added .vgxplugin packages, resources and dependencies. Updated examples and API documentation. Fixed the plugin host's runtime state directory and UTF-8 message handling.
 
-## Интерфейс и установка
+## Interface and installation
 
-- Плагины, статусы и оформление пузырей отмечены как Beta. Убраны ссылки на пожертвования из настроек.
-- Windows x64, портативная сборка. Для ручного обновления закройте клиент, сохраните копию прежнего VgxGram.exe и замените его файлом из релиза в той же папке. Сохраните папку tdata. Файл update.json предназначен для встроенного обновления.
+- Plugins, statuses and bubble styles now carry Beta labels. Removed donation links from settings.
+- Windows x64 portable build. To update manually, close VgxGram, back up the existing VgxGram.exe and replace it with the new executable in the same folder. Keep your tdata folder. The built-in updater uses update.json.
 
-Проверены сборка Release, отрисовка на тестовых данных, расчёт серий и импорт графики. Полный сценарий загрузки реальной переписки и обновление через клиент пока не проверены.
+The Release build, rendering with sample data, streak calculations and graphics imports were tested. Loading a complete live conversation and updating through the client have not yet been verified.
 
-Лицензия GNU GPL v3.0.
+License: GNU GPL v3.0.
 
 VgxGram Desktop 4.4.5 (26.12.26)
 
